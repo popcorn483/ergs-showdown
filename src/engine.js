@@ -1471,6 +1471,7 @@
       settings: { difficulty: this.settings.difficulty, types: this.settings.types, cats: this.settings.cats, custom: this.settings.custom, teamChoice: this.settings.teamChoice, raids: this.settings.raids },
     };
     c.event = this.eventView(null);
+    c.resync = this.resync || 0; // teacher's 'Refresh phones' counter
     if (this.isSeries() && this.phase === 'play' && this.series) c.series = this.seriesView();
     if (this.isParty() && this.phase === 'play') {
       c.stage = this.stage; c.round = this.round; c.rounds = this.settings.rounds;
@@ -1545,6 +1546,7 @@
     c.players = this.activeList().map(function (p) { return { pid: p.pid, name: p.name, team: p.team, stash: p.stash, online: p.online, shield: p.shield, streak: p.streak }; });
     c.feed = this.feed.slice(-10);
     c.event = this.eventView(null);
+    c.resync = this.resync || 0; // teacher's 'Refresh phones' counter
     c.results = this.results;
     c.duration = this.settings.durationMin * 60000;
     c.settingsFull = this.settings;

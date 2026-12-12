@@ -51,6 +51,33 @@ try:
     time.sleep(3); fresh = ps[1].evaluate("!window.__ERGS.PL.__old && window.__ERGS.PL.pid")
     print(f'4) minigame screen up for 90 s+: reconnected for a fresh view as the same pupil: {fresh == pl}')
     if fresh != pl: fails.append('90s cap')
+    # 5) any screen (not a team game) showing the wrong thing / emptied
+    h.evaluate("(() => { const g = window.__ERGS.H.game; if (g.event) g.event.phaseEnds = g.now(); })()"); time.sleep(8)
+    ps[2].evaluate("(() => { const P = window.__ERGS.PL; P.mode = 'lobby'; document.querySelector('#pmain').innerHTML = ''; })()"); t5 = time.time()
+    try: ps[2].wait_for_function("window.__ERGS.PL.mode !== 'lobby' && document.querySelector('#pmain') && document.querySelector('#pmain').firstElementChild", timeout=15000)
+    except Exception: pass
+    m = ps[2].evaluate('window.__ERGS.PL.mode'); print(f'5) any screen gone wrong/empty: back to "{m}" after {time.time()-t5:.1f}s')
+    if m == 'lobby': fails.append('wrong screen')
+
+    # 6) the phone's page freezes for 7 seconds
+    ps[0].evaluate("(() => { window.__ERGS.PL.__old = true; })()")
+    try: ps[0].evaluate("(() => { const t = Date.now(); while (Date.now() - t < 7000) {} })()", )
+    except Exception: pass
+    time.sleep(3); fresh = ps[0].evaluate("!window.__ERGS.PL.__old && !!window.__ERGS.PL.view")
+    print(f'6) phone page frozen for 7 s: redrawn and reconnected afterwards: {fresh}')
+    if not fresh: fails.append('freeze')
+
+    # 7) pupil presses "Fix my screen"
+    ps[1].evaluate("(() => { window.__ERGS.PL.__old = true; })()")
+    ps[1].click('#gear'); ps[1].click('#pf-fix'); time.sleep(2)
+    fresh = ps[1].evaluate("!window.__ERGS.PL.__old && !!window.__ERGS.PL.view"); print(f'7) "Fix my screen" button: reconnected: {fresh}')
+    if not fresh: fails.append('fix button')
+
+    # 8) teacher presses "Refresh phones"
+    for p in ps: p.evaluate("(() => { window.__ERGS.PL.__old = true; })()")
+    h.click('#resyncBtn'); time.sleep(7)
+    fresh = [p.evaluate("!window.__ERGS.PL.__old && !!window.__ERGS.PL.view") for p in ps]; print(f'8) teacher "Refresh phones": phones reconnected {sum(fresh)}/3')
+    if not all(fresh): fails.append('refresh phones')
     print('RECOVERY E2E ' + ('PASSED' if not fails else 'FAILED: ' + ', '.join(fails)))
 finally:
     srv.kill()

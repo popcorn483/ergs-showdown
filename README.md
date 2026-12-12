@@ -261,7 +261,9 @@ A pupil may miss part of a round while this happens, but they'll be back for the
 
 - **Refreshing the big screen mid-game** carries straight on from where it was (same code, same scores). Pupils reconnect by themselves. If the tab was closed instead, open the game again and press **Resume**.
 - **If the game on the big screen hits an error**, the screen redraws itself. If the game itself keeps failing, it saves, reloads and carries on from the save within about 10 seconds, skipping any half-played team game.
-- **A phone left on a team game that's finished** is put back on the right screen within 3 seconds, and no phone can stay on a team game screen for more than 90 seconds.
+- **Every phone checks its own screen once a second** against the latest news from the big screen. If it's showing the wrong thing (a finished team game, an empty screen, anything) for more than a few seconds, it redraws itself; no phone can stay on a team-game screen for more than 90 seconds; and if a phone freezes, it redraws and reconnects the moment it wakes up.
+- **Two manual backstops:** pupils can press **⚙️ → ↻ Fix my screen** to reconnect straight away, and you can press **📲 Refresh phones** on the big screen to make every phone reconnect and redraw.
+- **Mashing can't break anything:** every one of the 30 team games was tested with about 2,500 frantic taps and swipes on one phone; phones stayed smooth, and the big screen only counts taps at a human rate and caps every score at that game's maximum.
 - **Phones reconnect straight away** when a pupil comes back from another app, unlocks their screen or gets their Wi-Fi back.
 - **Players can always rejoin**: opening the link again on the same phone puts them back in as themselves, even if you've locked the room or the game has finished (only pupils you've removed are kept out).
 - If the big screen loses its own connection, a red **📡 Connection lost — reconnecting…** banner appears, and everyone's screens are resent once it's back.

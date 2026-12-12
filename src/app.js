@@ -313,6 +313,7 @@
       '<label class="check"><input type="checkbox" id="pf-calm"' + (prefs.calm ? ' checked' : '') + '> <span><b>Calm mode</b> — no snow or animations, no reflex games, more time on memory games</span></label>' +
       '<label class="check"><input type="checkbox" id="pf-sp"' + (prefs.spacing ? ' checked' : '') + '> <span><b>Easy-read spacing</b> — wider letter and line spacing</span></label>' +
       '<label class="check"><input type="checkbox" id="pf-snd"' + (Sfx.on ? ' checked' : '') + '> <span><b>Sound effects</b></span></label>' +
+      (PL ? '<button class="btn" id="pf-fix" type="button">↻ Fix my screen</button><p class="help" style="margin-top:-8px">If your screen looks stuck or wrong, this reconnects you to the game straight away.</p>' : '') +
       '<p class="help">Keyboard: answer with 1–4 or A–D, tap games with Space, pick presents with 1–3.</p>' +
       '<button class="btn gold" id="pf-done" type="button">Done</button></div>';
     document.body.appendChild(d);
@@ -324,6 +325,7 @@
     function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
     document.addEventListener('keydown', onKey, true);
     $('#pf-done', d).onclick = close;
+    if ($('#pf-fix', d)) $('#pf-fix', d).onclick = function () { close(); fixMyScreen(); };
     d.addEventListener('click', function (e) { if (e.target === d) close(); });
     $('#pf-ts button[aria-pressed=true]', d).focus();
   }
@@ -475,6 +477,7 @@
     applyTheme(themeFor(v.theme, v.season || SEASON.id));
     const t = nowMs();
     PL.recvAt = t; healMark(v);
+    if (v.resync !== undefined) { if (PL.resyncSeen === undefined) PL.resyncSeen = v.resync; else if (v.resync !== PL.resyncSeen) { PL.resyncSeen = v.resync; setTimeout(function () { recoverScreen(); fixMyScreen(); }, Math.random() * 3000); return; } }
     if (first) {
       PL.seenReveal = v.reveal ? v.reveal.id : -1;
       PL.lastToast = (v.toasts || []).reduce(function (m, x) { return Math.max(m, x.id); }, -1);
@@ -2208,7 +2211,7 @@
       '<div class="feed" id="feed" aria-live="off"></div></aside></div>' +
       '<footer class="hbar"><button class="btn" id="pauseBtn" type="button">' + (g.paused ? '▶ Resume' : '⏸ Pause') + '</button>' +
       (series ? '<button class="btn" id="skipBtn" type="button">⏭ Start next game now</button>' : party ? '<button class="btn" id="plusBtn" type="button">+30 s</button><button class="btn" id="skipBtn" type="button">⏭ Roll dice now</button>' : '<button class="btn" id="plusBtn" type="button">+1 min</button>') +
-      '<button class="btn" id="joinBtn" type="button">📱 Join</button><button class="btn" id="lockBtn2" type="button" aria-pressed="' + !!g.settings.locked + '" title="Stop or allow new pupils joining" aria-label="' + (g.settings.locked ? 'Joining locked' : 'Joining open') + '">' + (g.settings.locked ? '🔒' : '🔓') + '</button>' +
+      '<button class="btn" id="resyncBtn" type="button" title="Every phone reconnects and redraws its screen">📲 Refresh phones</button>' + '<button class="btn" id="joinBtn" type="button">📱 Join</button><button class="btn" id="lockBtn2" type="button" aria-pressed="' + !!g.settings.locked + '" title="Stop or allow new pupils joining" aria-label="' + (g.settings.locked ? 'Joining locked' : 'Joining open') + '">' + (g.settings.locked ? '🔒' : '🔓') + '</button>' +
       '<button class="btn" id="teamsBtn" type="button" aria-pressed="' + (H.panel === 'teams') + '">' + (H.panel === 'teams' ? (series ? '🏆 Show scores' : party ? '🎲 Show board' : '🛷 Show race') : '👥 Teams') + '</button>' +
       '<div class="evmenu-wrap"><button class="btn" id="evMenuBtn" type="button" aria-expanded="false" aria-controls="evMenu">🎮 ' + (series ? 'Pick the next game' : 'Launch a team game') + ' ▾</button><div class="evmenu hide" id="evMenu" role="menu">' + (series ? E.TEAM_GAMES.filter(function (k) { return g.settings.mode === 'boss' || !E.COOP_GAMES[k]; }) : E.TEAM_GAMES.concat(['blizzard'])).map(function (k) { const i = E.EVENT_INFO[k]; return '<button class="btn small" role="menuitem" data-ev="' + k + '" type="button" title="' + esc(i.blurb) + '"><span>' + i.emoji + ' <b>' + esc(i.name.replace('!', '')) + '</b></span></button>'; }).join('') + '</div></div>' +
       '<div class="grow"></div><button class="btn red" id="endBtn" type="button">🏁 End game</button></footer></div>';
@@ -2216,6 +2219,7 @@
     if (g.event && !g.paused) app.insertAdjacentHTML('beforeend', hEventOverlay());
     bindTop();
     $('#pauseBtn').onclick = function () { g.pause(!g.paused); };
+    $('#resyncBtn').onclick = function () { g.resync = (g.resync || 0) + 1; g.allDirty = true; toastMsg('📲 Every phone is reconnecting and redrawing its screen.'); };
     const r2 = $('#resume2'); if (r2) { r2.onclick = function () { g.pause(false); }; r2.focus(); }
     if ($('#plusBtn')) $('#plusBtn').onclick = function () { g.addTime(party ? 30000 : 60000); alertBox(party ? (g.stage === 'earn' ? 'Added 30 seconds' : 'Extra time only works while pupils are earning') : 'Added 1 minute'); };
     const sk = $('#skipBtn'); if (sk) sk.onclick = function () { g.skipStage(); };
@@ -2612,7 +2616,22 @@
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') setTimeout(healNow, 600); });
   window.addEventListener('online', function () { setTimeout(healNow, 600); });
   window.addEventListener('pageshow', function (e) { if (e.persisted) setTimeout(healNow, 300); }); // restored from the back/forward cache
-  function recoverScreen() { if (!PL || !PL.view) return; PL.mode = ''; try { onView(PL.view); } catch (e) { /* the next update will try again */ } }
+  // Any screen, not just team games: every second, work out which screen the phone SHOULD show from the latest news; if
+  // it has shown something else (or an empty screen) for 4 s, redraw. And if the page itself froze for over 5 s,
+  // redraw and reconnect the moment it wakes up.
+  let lastBeat = nowMs();
+  setInterval(function () {
+    const t = nowMs(), gap = t - lastBeat; lastBeat = t;
+    if (!PL || !PL.view) return;
+    if (gap > 5000) { recoverScreen(); healNow(); return; }
+    let want = ''; try { want = pMode(); } catch (e) { want = '?'; }
+    const main = $('#pmain'), empty = !main || !main.firstElementChild;
+    if (want !== PL.mode || empty) { PL.offSince = PL.offSince || t; if (t - PL.offSince > 4000) { PL.offSince = 0; recoverScreen(); } }
+    else PL.offSince = 0;
+  }, 1000);
+  // ↻ Fix my screen (pupil's settings menu) and 📲 Refresh all phones (teacher): reconnect and redraw now
+  function fixMyScreen() { if (!PL) return; HEAL.softAt = nowMs(); const c = PL.code, n = PL.name; joinGame(c, n); healBar('Reconnecting to the game…'); }
+  function recoverScreen() { if (!PL || !PL.view) return; window.__recovers = (window.__recovers || 0) + 1; try { (window.__recoverLog = window.__recoverLog || []).push(PL.mode + ' -> ' + pMode()); } catch (e) { /* ignore */ } PL.mode = ''; try { onView(PL.view); } catch (e) { /* the next update will try again */ } }
   function onScriptError(msg) {
     if (!PL || /ResizeObserver|Script error\.?$/.test(String(msg || ''))) return;
     const t = nowMs(); HEAL.errors = HEAL.errors.filter(function (x) { return t - x < 30000; }); HEAL.errors.push(t);
