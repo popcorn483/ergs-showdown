@@ -78,6 +78,25 @@ try:
     h.click('#resyncBtn'); time.sleep(7)
     fresh = [p.evaluate("!window.__ERGS.PL.__old && !!window.__ERGS.PL.view") for p in ps]; print(f'8) teacher "Refresh phones": phones reconnected {sum(fresh)}/3')
     if not all(fresh): fails.append('refresh phones')
+    # 9) a pupil refreshes partway through a team game: sits it out (score kept), back for the next one
+    h.evaluate("(() => { const g = window.__ERGS.H.game; g.event = null; g.startEvent('hunt'); g.event.phaseEnds = g.now() + 300; })()")
+    ps[2].wait_for_function("(window.__ERGS.PL.mode || '').indexOf('event:hunt:live') === 0", timeout=20000)
+    pid2 = ps[2].evaluate('window.__ERGS.PL.pid')
+    h.evaluate(f"(() => {{ const g = window.__ERGS.H.game; g.event.phaseEnds = g.now() + 15000; g.players['{pid2}'].gscore = 25; }})()")
+    ps[2].reload(); ps[2].wait_for_function("window.__ERGS.PL && window.__ERGS.PL.view", timeout=30000); time.sleep(2)
+    m = ps[2].evaluate('window.__ERGS.PL.mode'); txt = ps[2].evaluate("document.querySelector('#pmain').innerText.slice(0, 60)")
+    print(f'9) refreshed mid-game: screen "{m}" ({txt!r})')
+    if not (m or '').startswith('sitout:'): fails.append('sit out')
+    time.sleep(3); kept = h.evaluate(f"window.__ERGS.H.game.players['{pid2}'].gscore")   # still there while sitting out
+    h.evaluate("(() => { const g = window.__ERGS.H.game; g.event.phaseEnds = g.now(); })()")
+    ps[2].wait_for_function("(window.__ERGS.PL.mode || '').indexOf('sitout') !== 0", timeout=30000)
+    print(f'   after that game: back to "{ps[2].evaluate("window.__ERGS.PL.mode")}"; score kept: {kept}')
+    if kept != 25: fails.append('score kept')
+    h.evaluate("(() => { const g = window.__ERGS.H.game; g.event = null; g.startEvent('stack'); g.event.phaseEnds = g.now() + 300; })()")
+    try: ps[2].wait_for_function("(window.__ERGS.PL.mode || '').indexOf('event:stack:live') === 0", timeout=20000); nxt = True
+    except Exception: nxt = False
+    print(f'   plays the next team game normally: {nxt}')
+    if not nxt: fails.append('next game')
     print('RECOVERY E2E ' + ('PASSED' if not fails else 'FAILED: ' + ', '.join(fails)))
 finally:
     srv.kill()

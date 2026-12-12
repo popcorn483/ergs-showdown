@@ -470,6 +470,9 @@
   function onView(v) {
     if (!PL) return;
     const first = !PL.view;
+    // Rejoined (refresh, reconnect, Fix my screen…) while a team game is already being played? Sit that one out and come
+    // straight back for the next part of the game: no half-played game, and the score earned before is kept.
+    if (first && v.event && v.event.info && v.event.info.live && (v.event.phase === 'live' || v.event.phase === 'result')) PL.sitOut = v.event.type + ':' + v.event.startedAt;
     const prev = PL.view;
     if (v && v.event && v.eventMine) v.event = Object.assign({}, v.event, v.eventMine); // shared event + this pupil's own taps
     PL.view = v;
@@ -521,6 +524,7 @@
     if (v.phase === 'countdown') return 'countdown';
     if (v.phase === 'ended') return 'results';
     if (v.paused) return 'paused';
+    if (v.event && PL.sitOut === v.event.type + ':' + v.event.startedAt) return 'sitout:' + PL.sitOut;
     if (v.event && v.event.info && v.event.info.live) return 'event:' + v.event.type + ':' + v.event.phase + ':' + v.event.startedAt + (v.event.type === 'bauble' && v.event.phase === 'live' ? ':' + v.event.holder : '');
     if (v.mode === 'series') return 'series:' + (v.series ? v.series.game + ':' + v.series.stage : '');
     if (v.mode === 'party' && v.stage === 'board' && v.turn && v.turn.sub === 'roll' && v.turn.captain === PL.pid) return 'roll:' + v.round + ':' + v.turn.idx;
@@ -544,7 +548,7 @@
     PL.mode = mode;
     const base = mode.split(':')[0];
     const main = $('#pmain'); if (!main) return;
-    const R = { series: rSeries, roll: rRoll, hype: rHype, duel: rDuel, board: rBoardWatch, connecting: rConnecting, kicked: rKicked, rejected: rRejected, lobby: rLobby, countdown: rCountdown, results: rResults, paused: rPaused, event: rEvent, reveal: rReveal, present: rPresent, raid: rRaid, waiting: rWaiting, challenge: rChallenge };
+    const R = { sitout: rSitOut, series: rSeries, roll: rRoll, hype: rHype, duel: rDuel, board: rBoardWatch, connecting: rConnecting, kicked: rKicked, rejected: rRejected, lobby: rLobby, countdown: rCountdown, results: rResults, paused: rPaused, event: rEvent, reveal: rReveal, present: rPresent, raid: rRaid, waiting: rWaiting, challenge: rChallenge };
     main.innerHTML = '';
     R[base](main);
     if (prevBase !== base || base === 'challenge') { const f = main.querySelector('[data-autofocus]') || main; try { f.focus({ preventScroll: true }); } catch (e) { f.focus(); } }
@@ -755,6 +759,12 @@
       '<li><b>Snowball raids</b> let you steal snowflakes from a rival. An <b>elf shield</b> blocks one raid.</li><li>Your <b>character</b> has a special perk — pick one that suits how you play!</li><li>In <b>Party Board</b> games, your team\'s captain rolls the dice. Pass the ⭐ to buy a Star. Most Stars wins!</li><li>Then it\'s a <b>team game</b>: 14 different minigames. Every player counts!</li></ul></details>';
   }
   function rCountdown(m) { m.innerHTML = '<div class="ev" role="status"><div class="emo">🛷</div><h2>Get ready!</h2><div class="bigcount" id="p-count" aria-live="off">3</div></div>'; }
+  function rSitOut(m) {
+    const ev = PL.view && PL.view.event, name = ev && ev.info ? ev.info.name : 'this team game';
+    m.innerHTML = '<div class="waiting" role="status"><div style="font-size:72px" aria-hidden="true">🔄</div><h2>Welcome back!</h2>' +
+      '<p>' + esc(name) + ' was already being played, so you’ll sit this one out.</p>' +
+      '<p class="muted">You’re back in for the next part of the game — anything you’d already scored still counts. Eyes on the big screen ⭐</p></div>';
+  }
   function rPaused(m) { m.innerHTML = '<div class="waiting" role="status"><div style="font-size:72px">⏸️</div><h2>Paused</h2><p class="muted">Eyes on the board ⭐</p></div>'; }
   function rWaiting(m) { m.innerHTML = '<div class="waiting" role="status"><div style="font-size:72px" aria-hidden="true">🎁</div><h2>Wrapping your present…</h2></div>'; }
 
