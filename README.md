@@ -251,7 +251,7 @@ The game connects everyone through its own **Firebase Realtime Database** (the f
 
 A pupil's phone should never sit on a frozen or broken screen:
 
-- The big screen sends a small "still here" signal every few seconds. If a phone hears nothing for 10 seconds it shows **Reconnecting…** and makes a fresh connection. If that doesn't work within about 35 seconds, it reloads the page and rejoins the same game as the same pupil, keeping their team and snowflakes.
+- The big screen sends a small "still here" signal every few seconds. Short gaps are normal on the school network and are ignored. If a phone hears nothing at all for 20 seconds it shows **Waiting for the big screen…**; after 45 seconds it makes a fresh connection, and after 90 seconds it reloads the page and rejoins the same game as the same pupil, keeping their team and snowflakes.
 - If a phone's screen hits an error it redraws itself, and if errors keep happening it reloads and rejoins.
 - A phone reloads at most once every 2 minutes, so if the big screen is paused, minimised or closed by accident, phones show **Waiting for the teacher's screen…** and carry on as soon as it's back (press **Resume** on the set-up screen after a refresh).
 
@@ -267,7 +267,7 @@ A pupil may miss part of a round while this happens, but they'll be back for the
 - **Mashing can't break anything:** every one of the 30 team games was tested with about 2,500 frantic taps and swipes on one phone; phones stayed smooth, and the big screen only counts taps at a human rate and caps every score at that game's maximum.
 - **Phones reconnect straight away** when a pupil comes back from another app, unlocks their screen or gets their Wi-Fi back.
 - **Players can always rejoin**: opening the link again on the same phone puts them back in as themselves, even if you've locked the room or the game has finished (only pupils you've removed are kept out).
-- If the big screen loses its own connection, a red **📡 Connection lost — reconnecting…** banner appears, and everyone's screens are resent once it's back.
+- If the big screen loses its connection for more than 10 seconds, a small red **📡 Reconnecting to pupils’ phones…** strip appears at the top (short blips are normal on the school network and aren't shown).
 - Junk or tampered messages from a phone are ignored: the game was tested against hundreds of thousands of malformed messages without a crash.
 - Firebase's free plan allows **100 devices connected at once** across all games. That's plenty for one or two classes at a time; if several classes ever play at the same moment, upgrade the *ergs-showdown* Firebase project to the pay-as-you-go plan (a class game costs well under a penny).
 
