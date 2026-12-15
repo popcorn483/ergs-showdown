@@ -429,7 +429,7 @@
     let pid = load(pidKey, null);
     if (!pid) { pid = rid(14); save(pidKey, pid); }
     if (Sfx.on === false && prefs.sound === true) Sfx.on = true;
-    PL = { code: code, name: name, pid: pid, view: null, status: 'connecting', mode: '', chSeq: 0, challenge: null, seenReveal: -1, lastToast: -1, awaiting: 0, picked: null, raidSent: false, taps: 0, tapsSent: 0, hypeTaps: 0, hypeSent: 0, duelTaps: 0, duelSent: 0, lastSolvedSent: 0, lastStash: null, revealShownAt: 0, red: 0, redSent: 0 };
+    PL = { code: code, name: name, pid: pid, view: null, status: 'connecting', mode: '', chSeq: 0, challenge: null, seenReveal: -1, lastToast: -1, awaiting: 0, lp: null, lpSeq: 0, picked: null, raidSent: false, taps: 0, tapsSent: 0, hypeTaps: 0, hypeSent: 0, duelTaps: 0, duelSent: 0, lastSolvedSent: 0, lastStash: null, revealShownAt: 0, red: 0, redSent: 0 };
     history.replaceState(null, '', location.pathname + '?code=' + code + NET_Q + (as ? '&as=' + encodeURIComponent(as) : ''));
     renderPlayerShell();
     const me = PL;
@@ -497,6 +497,12 @@
     // toasts
     (v.toasts || []).forEach(function (x) { if (x.id > PL.lastToast) { PL.lastToast = x.id; showToast(x.text, x.kind); } });
     if (v.pending && PL.awaiting) PL.awaiting = 0;
+    if (!first && v.reveal && v.reveal.id > PL.seenReveal) {
+      if (PL.lp && PL.lp.picked !== null) PL.lp = null;                 // still on "Opening…": show the full reveal
+      else if (PL.lp || (PL.mode || '').indexOf('challenge:') === 0) { // already on to the next question: don't interrupt it
+        PL.seenReveal = v.reveal.id; prizeNote(v.reveal);
+      }
+    }
     if (v.card && prev && (!prev.card || prev.card.id !== v.card.id || prev.round !== v.round)) cardPop(v.card);
     if (prev && v.mode === 'party' && prev.stage !== v.stage) { PL.challenge = null; PL.awaiting = 0; if (v.stage === 'earn') announce('Round ' + v.round + ': earn snowflakes!', true); }
     if (v.turn && v.turn.sub === 'roll' && v.turn.captain === PL.pid && !(prev && prev.turn && prev.turn.sub === 'roll' && prev.turn.idx === v.turn.idx && prev.round === v.round)) { Sfx.play('event'); announce('You are the captain. Roll the dice!', true); if (navigator.vibrate) try { navigator.vibrate([80, 60, 80]); } catch (e) { /* ignore */ } }
@@ -532,6 +538,7 @@
     if (v.mode === 'party' && v.stage === 'board' && v.turn && v.turn.hs && (v.turn.sub === 'roll' || v.turn.sub === 'hype')) return 'hype:' + v.round + ':' + v.turn.idx;
     if (v.mode === 'party' && v.stage === 'board' && v.turn && v.turn.sub === 'duel' && v.turn.duel && (v.turn.duel.a === v.me.team || v.turn.duel.b === v.me.team)) return 'duel:' + v.round + ':' + v.turn.idx;
     if (v.reveal && v.reveal.id > PL.seenReveal) return 'reveal:' + v.reveal.id;
+    if (PL.lp && v.phase === 'play') return 'lpresent:' + PL.lp.id + ':' + (PL.lp.picked === null ? 'pick' : 'opening');
     if (v.pending && v.pending.kind === 'present') return 'present:' + v.pending.id + ':' + (PL.picked && PL.picked.id === v.pending.id ? 'opening' : 'pick');
     if (v.pending && v.pending.kind === 'raid') return 'raid:' + v.pending.id + ':' + (PL.raidSent === v.pending.id ? 'sent' : 'pick');
     if (v.mode === 'party' && v.stage !== 'earn') return 'board:' + (v.turn ? v.turn.team + ':' + v.turn.sub + ':' + v.turn.idx : v.stage);
@@ -549,7 +556,7 @@
     PL.mode = mode;
     const base = mode.split(':')[0];
     const main = $('#pmain'); if (!main) return;
-    const R = { sitout: rSitOut, series: rSeries, roll: rRoll, hype: rHype, duel: rDuel, board: rBoardWatch, connecting: rConnecting, kicked: rKicked, rejected: rRejected, lobby: rLobby, countdown: rCountdown, results: rResults, paused: rPaused, event: rEvent, reveal: rReveal, present: rPresent, raid: rRaid, waiting: rWaiting, challenge: rChallenge };
+    const R = { sitout: rSitOut, series: rSeries, roll: rRoll, hype: rHype, duel: rDuel, board: rBoardWatch, connecting: rConnecting, kicked: rKicked, rejected: rRejected, lobby: rLobby, countdown: rCountdown, results: rResults, paused: rPaused, event: rEvent, reveal: rReveal, present: rPresent, lpresent: rLocalPresent, raid: rRaid, waiting: rWaiting, challenge: rChallenge };
     main.innerHTML = '';
     R[base](main);
     if (prevBase !== base || base === 'challenge') { const f = main.querySelector('[data-autofocus]') || main; try { f.focus({ preventScroll: true }); } catch (e) { f.focus(); } }
@@ -600,6 +607,7 @@
       if (el > limit) answer(-1);
     }
     if (PL.awaiting && t - PL.awaiting > 4000) { PL.awaiting = 0; newChallenge(); pRender(); }
+    if (PL.lp && PL.lp.picked !== null && t - PL.lp.at > 2500) { PL.lp = null; pRender(); }
     // auto-continue reveal
     if (PL.mode.indexOf('reveal:') === 0 && PL.revealShownAt && v.reveal) {
       const r = v.reveal; const dur = r.joke ? 7000 : r.kind === 'raid' ? 1800 : r.kind === 'raidResult' ? 3000 : 3200;
@@ -860,14 +868,18 @@
     pRender();
     const seq = PL.chSeq;
     const wait = c.correct ? 700 : 1700;
-    const minGap = Math.max(0, 1100 - (Date.now() - PL.lastSolvedSent));
+    const minGap = c.correct ? 0 : Math.max(0, 1100 - (Date.now() - PL.lastSolvedSent));
     setTimeout(function () {
       if (!PL || PL.chSeq !== seq) return;
+      if (c.correct) {
+        // show the three presents straight away: the pick goes to the big screen together with the answer, so a slow
+        // school link never leaves a pupil waiting for presents that haven't arrived yet
+        PL.lp = { id: ++PL.lpSeq, kind: c.kind, picked: null, at: 0 };
+        newChallenge(); pRender(); return;
+      }
       PL.lastSolvedSent = Date.now();
-      if (PL.net) PL.net.send({ t: 'solved', correct: !!c.correct, kind: c.kind });
-      if (c.correct) PL.awaiting = nowMs();
+      if (PL.net) PL.net.send({ t: 'solved', correct: false, kind: c.kind });
       newChallenge();
-      if (c.correct && PL.view && PL.view.pending) PL.awaiting = 0;
       pRender();
     }, Math.max(wait, minGap));
   }
@@ -882,6 +894,15 @@
   }
 
   // ----- presents -----
+  function rLocalPresent(m) {
+    const lp = PL.lp, opening = lp.picked !== null;
+    m.innerHTML = '<div class="center"><h2 style="font-size:1.8em">' + (opening ? 'Opening…' : 'Pick a present!') + '</h2><p class="muted">' + (opening ? 'Your prize pops up in a moment' : (PL.view && PL.view.blizzard ? '🌨️ Blizzard: presents are worth double!' : 'What could be inside? 👀')) + '</p></div>' +
+      '<div class="presents" role="group" aria-label="Choose one of three presents">' + [0, 1, 2].map(function (i) {
+        const sel = opening && lp.picked === i;
+        return '<button type="button" class="present p' + i + (opening ? (sel ? ' mine' : ' other') : ' wiggle') + '" data-i="' + i + '"' + (opening ? ' disabled' : '') + (i === 0 ? ' data-autofocus' : '') + ' aria-label="Present ' + (i + 1) + '"><span class="bow" aria-hidden="true">🎀</span></button>';
+      }).join('') + '</div><p class="center help">Press 1, 2 or 3 on a keyboard</p>';
+    $all('.present', m).forEach(function (b) { b.onclick = function () { pickPresent(+b.dataset.i); }; });
+  }
   function rPresent(m) {
     const v = PL.view;
     const opening = PL.picked && PL.picked.id === v.pending.id;
@@ -893,6 +914,12 @@
     $all('.present', m).forEach(function (b) { b.onclick = function () { pickPresent(+b.dataset.i); }; });
   }
   function pickPresent(i) {
+    if (PL.lp) {
+      if (PL.lp.picked !== null) return;
+      PL.lp.picked = i; PL.lp.at = nowMs(); PL.lastSolvedSent = Date.now();
+      PL.net.send({ t: 'solved', correct: true, kind: PL.lp.kind, pick: i });
+      Sfx.play('tick'); pRender(); return;
+    }
     const v = PL.view; if (!v.pending || v.pending.kind !== 'present' || (PL.picked && PL.picked.id === v.pending.id)) return;
     PL.picked = { id: v.pending.id, idx: i };
     PL.net.send({ t: 'pick', id: v.pending.id, idx: i });
@@ -916,6 +943,14 @@
     $('#contbtn', m).onclick = continueReveal;
     const good = ['small', 'medium', 'large', 'jackpot', 'boost', 'teamgift', 'shield', 'cracker'].indexOf(r.kind) !== -1 || (r.kind === 'raidResult' && r.text.indexOf('stole') !== -1);
     Sfx.play(r.kind === 'grinch' || r.kind === 'coal' ? 'bad' : r.kind === 'raidResult' ? 'splat' : good ? 'present' : 'tick');
+    if (r.kind === 'jackpot') confetti();
+  }
+  function prizeNote(r) {
+    if (r.kind === 'raid') return; // the target picker comes up by itself
+    const good = ['small', 'medium', 'large', 'jackpot', 'boost', 'teamgift', 'shield', 'cracker'].indexOf(r.kind) !== -1 || (r.kind === 'raidResult' && r.text.indexOf('stole') !== -1);
+    const em = r.outs && r.outs[r.idx] ? r.outs[r.idx].emoji + ' ' : '🎁 ';
+    toastMsg(em + r.text + (r.joke ? ' ' + r.joke[0] + ' ' + r.joke[1] : ''), good ? 'good' : 'warn');
+    Sfx.play(r.kind === 'grinch' || r.kind === 'coal' ? 'bad' : good ? 'present' : 'tick');
     if (r.kind === 'jackpot') confetti();
   }
   function continueReveal() {
@@ -1754,7 +1789,7 @@
       e.preventDefault(); if (!e.repeat) { const hb = $('#hypebtn') || $('#duelbtn'); if (hb && !hb.disabled) hb.click(); }
     } else if (base === 'roll' && (k === ' ' || k === 'enter')) {
       e.preventDefault(); if (!e.repeat) { const rb = $('#rollbtn'); if (rb && !rb.disabled) rb.click(); }
-    } else if (base === 'present') {
+    } else if (base === 'present' || base === 'lpresent') {
       const idx = ['1', '2', '3'].indexOf(k); if (idx !== -1) { e.preventDefault(); pickPresent(idx); }
     } else if (base === 'event' && (k === ' ' || k === 'enter')) {
       e.preventDefault(); if (e.repeat) return;
@@ -2015,6 +2050,13 @@
       h.downShown = down; let b = $('#hostconn');
       if (!b) { b = document.createElement('div'); b.id = 'hostconn'; b.className = 'hostconn'; b.setAttribute('role', 'status'); document.body.appendChild(b); }
       b.textContent = '📡 Reconnecting to pupils’ phones…'; b.style.display = down ? '' : 'none';
+    }
+    // how many pupils are on the direct school-network link (the rest use short web requests)
+    if (h.net && h.net.directCount && (!h.lanAt || t - h.lanAt > 1000)) {
+      h.lanAt = t; const n = h.net.directCount(), tot = g.activeList().filter(function (p) { return p.online; }).length;
+      let lp = $('#lanpill'); if (!lp) { lp = document.createElement('div'); lp.id = 'lanpill'; lp.className = 'lanpill'; document.body.appendChild(lp); }
+      const txt = tot ? (n ? '⚡ ' + n + ' of ' + tot + ' on the direct school link' : '🌐 ' + tot + ' connected by web requests') : '';
+      if (lp.textContent !== txt) lp.textContent = txt; lp.style.display = txt ? '' : 'none';
     }
     g.tick();
     // Whenever the game moves on (event starts/changes/ends, board stage or turn changes, phase changes) EVERY pupil gets a

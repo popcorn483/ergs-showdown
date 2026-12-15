@@ -11,7 +11,7 @@ BOT = """(() => { setInterval(() => { try {
   if (Math.random() < 0.4) return;
   const click = s => { const b = document.querySelector(s); if (b) { b.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); b.click(); return true; } return false; };
   if (m.startsWith('challenge') && m.endsWith(':q')) { const c = PL.challenge; if (c.kind === 'reflex') click('#stopbtn'); else click('.ans[data-i="' + (Math.random() < 0.8 ? c.answer : 0) + '"]'); }
-  else if (m.startsWith('present') && m.endsWith('pick')) click('.present[data-i="1"]');
+  else if ((m.startsWith('present') || m.startsWith('lpresent')) && m.endsWith('pick')) click('.present[data-i="1"]');
   else if (m.startsWith('reveal')) click('#contbtn');
   else if (m.startsWith('raid') && m.endsWith('pick')) click('.target');
   else if (m.startsWith('roll')) click('#rollbtn, .rollbtn, [data-roll]');

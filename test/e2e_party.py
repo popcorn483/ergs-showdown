@@ -30,6 +30,7 @@ def act(p, label):
     m = mode(p)
     base = m.split(':')[0]
     seen_modes.add(base if base != 'event' else ':'.join(m.split(':')[:3]))
+    if base == 'lpresent': seen_modes.add('present')
     try:
         if base == 'challenge' and m.endswith(':q'):
             c = p.evaluate('(() => { const c = window.__ERGS.PL.challenge; return c ? {kind: c.kind, answer: c.answer, zs: c.zoneStart, ze: c.zoneEnd} : null; })()')
@@ -44,7 +45,7 @@ def act(p, label):
                     p.keyboard.press(str(idx + 1))
                 else:
                     p.click(f'.ans[data-i="{idx}"]', timeout=2000)
-        elif base == 'present' and m.endswith(':pick'):
+        elif base in ('present', 'lpresent') and m.endswith(':pick'):
             p.click(f'.present[data-i="{random.randint(0, 2)}"]', timeout=2000)
         elif base == 'reveal':
             if random.random() < 0.5:

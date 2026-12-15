@@ -9,7 +9,8 @@ fails = []
 try:
   with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path='/usr/bin/google-chrome'); ctx = b.new_context()
-    ctx.add_init_script(MOCK + "\nwindow.ERGS_FIREBASE_CONFIG = {databaseURL: 'https://mock.firebaseio.com'};")
+    # this test is about the web route dying, so no direct school-network links here (they'd keep the phone alive)
+    ctx.add_init_script(MOCK + "\nwindow.ERGS_FIREBASE_CONFIG = {databaseURL: 'https://mock.firebaseio.com'}; window.RTCPeerConnection = undefined;")
     h = ctx.new_page(); h.goto(BASE + '?host'); h.click('#openRoom'); h.wait_for_selector('.bigcode'); code = h.inner_text('.bigcode')
     ps = []
     for i in range(3):

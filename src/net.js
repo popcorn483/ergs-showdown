@@ -179,6 +179,27 @@
     },
   };
 
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Direct link over the school network (WebRTC data channel). The big screen and each pupil's computer find each other
+  // through the game room in the database (a one-off exchange of connection details), then talk straight across the
+  // school network, with no web filter in the way: updates in a fraction of a second. If a direct link can't be made
+  // (a different network, or the school blocks machine-to-machine links), the pupil simply stays on short requests.
+  try { if (/[?&]direct=off\b/.test(root.location.search)) sessionStorage.setItem('ergs.direct', 'off'); else if (/[?&]direct=on\b/.test(root.location.search)) sessionStorage.removeItem('ergs.direct'); } catch (e) { /* ignore */ }
+  const Direct = {
+    ok: function () { try { return typeof RTCPeerConnection === 'function' && sessionStorage.getItem('ergs.direct') !== 'off'; } catch (e) { return typeof RTCPeerConnection === 'function'; } },
+    cfg: function () { return { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] }; },
+    // wait for the connection details to be complete (no trickling: every message costs a slow round trip)
+    gathered: function (pc, ms) {
+      return new Promise(function (res) {
+        if (pc.iceGatheringState === 'complete') { res(); return; }
+        const t = setTimeout(res, ms);
+        pc.addEventListener('icegatheringstatechange', function () { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+      });
+    },
+  };
+  root.__ergsDirect = Direct;
+
   // ---------------- FIREBASE ----------------
   // ---------------------------------------------------------------------------------------------------------------
   // RestDb: the same database through ordinary short HTTPS requests (Firebase's REST API) instead of a held-open
@@ -223,7 +244,7 @@
         on: function (ev, cb) {
           if (path === '.info/connected') { conn.cbs.push(cb); setTimeout(function () { cb(snapOf(path, conn.up)); }, 0); return cb; }
           // poll: 'in' (messages to the teacher) quickly, the room's meta slowly, everything else about once a second
-          const every = /\/in$/.test(path) ? 450 : /\/meta$/.test(path) ? 5000 : 900;
+          const every = /\/in$/.test(path) ? 450 : /\/meta$/.test(path) ? 5000 : /\/sig$/.test(path) ? 1200 : 900;
           const w = { path: path, ev: ev, cb: cb, last: undefined, seen: {}, busy: false, stop: false };
           function poll() {
             if (w.stop) return;
@@ -368,17 +389,56 @@
           let downAt = 0;
           db.ref('.info/connected').on('value', function (s) { const up = !!s.val(); if (!up && wasUp) downAt = Date.now(); if (up && !wasUp) pump(); wasUp = up; });
           function enc(o) { const r = {}; Object.keys(o).forEach(function (k) { if (o[k] !== undefined && /^[A-Za-z0-9_]+$/.test(k)) r[k] = JSON.stringify(o[k]); }); return r; }
+          // ---- direct links: answer each pupil's offer, then send their screen straight across the school network ----
+          const links = {};   // pid -> { pc, dc, open, n, mine, sentJ, at }
+          let pubObj = {}, pubJ = '';
+          function dropLink(pid) { const L = links[pid]; if (!L) return; delete links[pid]; try { L.pc.close(); } catch (e) { /* ignore */ } }
+          function dsend(pid, force) {
+            const L = links[pid]; if (!L || !L.open) return;
+            const t = Date.now(); if (!force && t - L.at < 200) { if (!L.timer) L.timer = setTimeout(function () { L.timer = 0; dsend(pid, true); }, 200); return; }
+            const v = Object.assign({}, pubObj, L.mine || {}); const j = JSON.stringify(v);
+            if (j === L.sentJ) return;
+            try { L.dc.send(j); L.sentJ = j; L.at = t; } catch (e) { dropLink(pid); }
+          }
+          if (Direct.ok()) {
+            ref.child('sig').on('value', function (sn) {
+              const all = sn.val() || {};
+              Object.keys(all).forEach(function (pid) {
+                const o = all[pid] && all[pid].o; if (!o || typeof o.sdp !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(pid)) return;
+                if (links[pid] && links[pid].n === o.n) return;    // already answered this offer
+                dropLink(pid);
+                let pc; try { pc = new RTCPeerConnection(Direct.cfg()); } catch (e) { return; }
+                const L = links[pid] = { pc: pc, dc: null, open: false, n: o.n, mine: null, sentJ: '', at: 0, timer: 0 };
+                pc.ondatachannel = function (ev) {
+                  const dc = L.dc = ev.channel;
+                  dc.onopen = function () { if (links[pid] !== L) return; L.open = true; dsend(pid, true); };
+                  dc.onclose = function () { if (links[pid] === L) { L.open = false; delete links[pid]; } };
+                  dc.onmessage = function (e) { try { const d = JSON.parse(e.data); if (Array.isArray(d.b)) d.b.forEach(function (m) { h.onMsg(pid, m); }); else if (d.m) h.onMsg(pid, d.m); } catch (x) { /* ignore */ } };
+                };
+                pc.onconnectionstatechange = function () { if (pc.connectionState === 'failed' || pc.connectionState === 'closed') { if (links[pid] === L) delete links[pid]; } };
+                pc.setRemoteDescription({ type: 'offer', sdp: o.sdp }).then(function () { return pc.createAnswer(); }).then(function (a) { return pc.setLocalDescription(a); })
+                  .then(function () { return Direct.gathered(pc, 2500); })
+                  .then(function () { return ref.child('sig/' + pid + '/a').set({ n: o.n, sdp: pc.localDescription.sdp }); })
+                  .catch(function () { if (links[pid] === L) dropLink(pid); });
+              });
+            });
+          }
           return {
             isUp: function () { return wasUp || Date.now() - downAt < 10000; },
-            publish: function (common) { pubVals = enc(common); if (!want.pub) fresh.pub = true; want.pub = pubVals; pump(); },
+            directCount: function () { return Object.keys(links).filter(function (k) { return links[k].open; }).length; },
+            publish: function (common) {
+              pubVals = enc(common); if (!want.pub) fresh.pub = true; want.pub = pubVals; pump();
+              pubObj = common; const j = JSON.stringify(common); if (j !== pubJ) { pubJ = j; Object.keys(links).forEach(function (pid) { dsend(pid); }); }
+            },
             send: function (pid, m) {
               if (!/^[A-Za-z0-9_-]{4,40}$/.test(pid)) return;
-              const all = enc(m), mine = {};
-              Object.keys(all).forEach(function (k) { if (all[k] !== pubVals[k]) mine[k] = all[k]; });
+              const all = enc(m), mine = {}, mineObj = {};
+              Object.keys(all).forEach(function (k) { if (all[k] !== pubVals[k]) { mine[k] = all[k]; mineObj[k] = m[k]; } });
               const node = 'o/' + pid; if (!want[node]) fresh[node] = true;
               want[node] = mine; pump();
+              if (links[pid]) { links[pid].mine = mineObj; dsend(pid); }
             },
-            close: function () { clearInterval(sweep); ref.child('in').off(); ref.remove(); },
+            close: function () { clearInterval(sweep); ref.child('in').off(); try { ref.child('sig').off(); } catch (e) { /* ignore */ } Object.keys(links).forEach(dropLink); ref.remove(); },
           };
         });
       });
@@ -390,9 +450,10 @@
           if (!s.exists()) { h.onStatus('notfound'); return { send: function () {}, close: function () {} }; }
           // brief blips are normal on school networks: only say 'reconnecting' after 10 s of real disconnection
           let rcTimer = 0;
-          db.ref('.info/connected').on('value', function (c) { if (c.val()) { clearTimeout(rcTimer); rcTimer = 0; h.onStatus('connected'); } else if (!rcTimer) rcTimer = setTimeout(function () { rcTimer = 0; h.onStatus('reconnecting'); }, 10000); });
+          db.ref('.info/connected').on('value', function (c) { if (c.val() || dl.open) { clearTimeout(rcTimer); rcTimer = 0; h.onStatus('connected'); } else if (!rcTimer) rcTimer = setTimeout(function () { rcTimer = 0; h.onStatus('reconnecting'); }, 10000); });
           const outQ = []; let outBusy = false, outAt = 0, outTimer = 0;
           function pumpOut() {
+            if (dl.open && outQ.length) { dsendOut(outQ.splice(0, outQ.length)); return; }
             if (outBusy || !outQ.length) return;
             const wait = 300 - (Date.now() - outAt); if (wait > 0) { if (!outTimer) outTimer = setTimeout(function () { outTimer = 0; pumpOut(); }, wait); return; }
             const b = outQ.splice(0, outQ.length); outBusy = true; outAt = Date.now();
@@ -403,23 +464,77 @@
           // a pupil's view = shared 'pub' + their own 'o/<pid>' (only what differs); values are JSON strings per key
           let pubV = null, myV = null; const cache = {};
           function dec(raw) { const r = {}; if (raw) Object.keys(raw).forEach(function (k) { const j = raw[k]; if (typeof j !== 'string') return; if (cache[k] && cache[k].j === j) r[k] = cache[k].v; else { try { const v = JSON.parse(j); cache[k] = { j: j, v: v }; r[k] = v; } catch (e) { /* ignore */ } } }); return r; }
-          let due = 0; function emit() { if (due) return; due = setTimeout(function () { due = 0; if (myV && ((pubV && pubV.phase && myV.me) || myV.phase === 'kicked' || myV.phase === 'rejected')) h.onMsg(Object.assign({}, pubV || {}, myV)); }, 0); } // shared + personal arriving together = one redraw
-          ref.child('pub').on('value', function (o) { pubV = o.exists() ? dec(o.val()) : null; emit(); });
-          ref.child('o/' + pid).on('value', function (o) { myV = o.exists() ? dec(o.val()) : null; emit(); });
+          let due = 0; function emit() { if (due) return; due = setTimeout(function () { due = 0; if (dl.open) return; if (myV && ((pubV && pubV.phase && myV.me) || myV.phase === 'kicked' || myV.phase === 'rejected')) h.onMsg(Object.assign({}, pubV || {}, myV)); }, 0); } // shared + personal arriving together = one redraw
+          function listen() { ref.child('pub').on('value', function (o) { pubV = o.exists() ? dec(o.val()) : null; emit(); }); ref.child('o/' + pid).on('value', function (o) { myV = o.exists() ? dec(o.val()) : null; emit(); }); }
+          function unlisten() { ref.child('o/' + pid).off(); ref.child('pub').off(); }
+          listen();
           // the teacher closed this room (New game): tell the pupil instead of leaving them on the old screen
           const onMeta = function (m) { if (!m.exists()) h.onStatus('closed'); };
           ref.child('meta').on('value', onMeta);
+          // ---- direct link over the school network: try it once we're in; fall back to short requests if it fails/drops ----
+          const dl = { open: false, pc: null, dc: null, tries: 0, timer: 0, closed: false, lastAt: 0 };
+          function directOff(retry) {
+            const was = dl.open; dl.open = false;
+            try { if (dl.pc) dl.pc.close(); } catch (e) { /* ignore */ }
+            dl.pc = dl.dc = null;
+            if (was) { listen(); pumpOut(); }                         // back to short requests
+            root.__ergsLink = 'requests';
+            if (retry && !dl.closed && dl.tries < 6) { clearTimeout(dl.timer); dl.timer = setTimeout(tryDirect, Math.min(120000, 8000 * dl.tries)); }
+          }
+          function tryDirect() {
+            if (dl.closed || dl.pc || !Direct.ok()) return;
+            dl.tries++;
+            const n = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+            let pc; try { pc = dl.pc = new RTCPeerConnection(Direct.cfg()); } catch (e) { return; }
+            const dc = dl.dc = pc.createDataChannel('g', { ordered: true });
+            let ok = false;
+            const give = setTimeout(function () { if (!ok && dl.pc === pc) directOff(true); }, 25000);
+            dc.onopen = function () {
+              if (dl.pc !== pc) return; ok = true; clearTimeout(give); dl.open = true; dl.tries = 0; root.__ergsLink = 'direct'; clearTimeout(rcTimer); rcTimer = 0; h.onStatus('connected');
+              unlisten(); ref.child('sig/' + pid).remove().catch(function () {});
+              if (outQ.length) { const b = outQ.splice(0, outQ.length); dsendOut(b); }
+              try { dc.send(JSON.stringify({ m: { t: 'ping' } })); } catch (e) { /* ignore */ }
+            };
+            dc.onclose = function () { if (dl.pc === pc) directOff(true); };
+            dc.onmessage = function (e) { dl.lastAt = Date.now(); try { const v = JSON.parse(e.data); if (v && ((v.phase && v.me) || v.phase === 'kicked' || v.phase === 'rejected')) h.onMsg(v); } catch (x) { /* ignore */ } };
+            pc.onconnectionstatechange = function () { if ((pc.connectionState === 'failed' || pc.connectionState === 'disconnected') && dl.pc === pc) { clearTimeout(give); setTimeout(function () { if (dl.pc === pc && pc.connectionState !== 'connected') directOff(true); }, pc.connectionState === 'failed' ? 0 : 4000); } };
+            pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () { return Direct.gathered(pc, 3000); })
+              .then(function () { if (dl.pc !== pc) return; return ref.child('sig/' + pid + '/o').set({ n: n, sdp: pc.localDescription.sdp }); })
+              .then(function () {
+                // wait for the big screen's answer (it checks for new offers about once a second)
+                return new Promise(function (res, rej) {
+                  const t0 = Date.now();
+                  (function look() {
+                    if (dl.pc !== pc) { rej(new Error('gone')); return; }
+                    ref.child('sig/' + pid + '/a').once('value').then(function (sn) {
+                      const a = sn.val();
+                      if (a && a.n === n && typeof a.sdp === 'string') res(a.sdp);
+                      else if (Date.now() - t0 > 20000) rej(new Error('no answer'));
+                      else setTimeout(look, 1000);
+                    }, function () { if (Date.now() - t0 > 20000) rej(new Error('no answer')); else setTimeout(look, 1500); });
+                  })();
+                });
+              })
+              .then(function (sdp) { if (dl.pc === pc) return pc.setRemoteDescription({ type: 'answer', sdp: sdp }); })
+              .catch(function () { if (dl.pc === pc && !ok) { clearTimeout(give); directOff(true); } });
+          }
+          function dsendOut(b) { try { if (!dl.dc || dl.dc.readyState !== 'open') throw new Error('closed'); dl.dc.send(JSON.stringify(b.length === 1 ? { m: b[0] } : { b: b })); return true; } catch (e) { Array.prototype.unshift.apply(outQ, b); directOff(true); return false; } }
+          root.__ergsLink = 'requests';
+          root.__ergsDirectKill = function () { if (dl.pc) directOff(true); };   // test hook: simulate the link dropping
+          setTimeout(tryDirect, 1500);
           return {
             // Messages to the teacher are bundled: one send in flight, at most ~3 a second. Taps/cheers are added together and
             // only the latest score is kept, so a phone mashing a tapping game can't clog its own (slow, C2k) connection.
+            // On the direct link they go straight away.
             send: function (m) {
+              if (dl.open && !outQ.length) { dsendOut([m]); return; }
               const last = outQ[outQ.length - 1];
               if (last && last.t === m.t && (m.t === 'tap' || m.t === 'hype' || m.t === 'duel')) { last.n = (last.n || 0) + (m.n || 0); if (m.red) last.red = (last.red || 0) + m.red; }
               else if (last && last.t === 'score' && m.t === 'score') outQ[outQ.length - 1] = m;
               else outQ.push(m);
               pumpOut();
             },
-            close: function () { ref.child('o/' + pid).off(); ref.child('pub').off(); ref.child('meta').off('value', onMeta); },
+            close: function () { dl.closed = true; clearTimeout(dl.timer); try { if (dl.pc) dl.pc.close(); } catch (e) { /* ignore */ } dl.pc = null; dl.open = false; unlisten(); ref.child('meta').off('value', onMeta); },
           };
         });
       });

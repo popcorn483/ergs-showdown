@@ -10,7 +10,7 @@ BOT = """(() => { setInterval(() => { try {
   const PL = window.__ERGS.PL; if (!PL || !PL.view) return; const m = PL.mode || '';
   if (Math.random() < 0.5) return;  // a real pupil, not a machine gun
   if (m.startsWith('challenge') && m.endsWith(':q')) { const c = PL.challenge; if (c.kind === 'reflex') { const b = document.querySelector('#stopbtn'); b && b.click(); } else { const b = document.querySelector('.ans[data-i="' + c.answer + '"]'); b && b.click(); } }
-  else if (m.startsWith('present') && m.endsWith('pick')) { const b = document.querySelector('.present[data-i="1"]'); b && b.click(); }
+  else if ((m.startsWith('present') || m.startsWith('lpresent')) && m.endsWith('pick')) { const b = document.querySelector('.present[data-i="1"]'); b && b.click(); }
   else if (m.startsWith('reveal')) { const b = document.querySelector('#contbtn'); b && b.click(); }
   else if (m.startsWith('raid') && m.endsWith('pick')) { const b = document.querySelector('.target'); b && b.click(); }
 } catch (e) {} }, 1000); })()"""

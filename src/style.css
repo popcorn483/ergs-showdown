@@ -657,3 +657,5 @@ input[type=color] { width: 54px; height: 40px; padding: 2px; border-radius: 10px
 
 /* teacher's connection strip: small, top centre, never covers the board */
 .hostconn { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 95; padding: 7px 16px; border-radius: 999px; font-weight: 800; font-size: 15px; background: rgba(107,12,24,.92); color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.35); pointer-events: none; white-space: nowrap; }
+
+.lanpill{position:fixed;left:10px;bottom:8px;z-index:50;font-size:12px;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.45);color:#fff;opacity:.75;pointer-events:none}

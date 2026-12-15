@@ -42,7 +42,7 @@ def run(mode):
                         c = p.evaluate('window.__ERGS.PL.challenge')
                         if c['kind'] == 'reflex': p.click('#stopbtn', timeout=1000)
                         else: p.click(f'.ans[data-i="{c["answer"]}"]', timeout=1000)
-                    elif m.startswith('present') and m.endswith('pick'): p.click('.present[data-i="1"]', timeout=1000); solved += 1
+                    elif (m.startswith('present') or m.startswith('lpresent')) and m.endswith('pick'): p.click('.present[data-i="1"]', timeout=1000); solved += 1
                     elif m.startswith('reveal'): p.click('#contbtn', timeout=1000)
                     elif m.startswith('raid') and m.endswith('pick'): p.click('.target', timeout=1000)
                 except Exception:

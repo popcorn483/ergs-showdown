@@ -72,7 +72,7 @@
     warp: { emoji: '🦌', name: 'Reindeer Express', desc: 'Fly to just before the Star' },
   };
   const TAP_GAMES = { snowball: 1, grinch: 1, build: 1, freeze: 1, bauble: 1 };
-  const INTRO_MS = 4000, RESULT_MS = 6000, BLIZZARD_MS = 40000, COUNTDOWN_MS = 4000, GOLDEN_MS = 60000;
+  const TALLY_MS = 3000, INTRO_MS = 4000, RESULT_MS = 6000, BLIZZARD_MS = 40000, COUNTDOWN_MS = 4000, GOLDEN_MS = 60000;
   // Series modes: back-to-back team minigames with a short "up next" gap between them
   const MODES = {
     party: { emoji: '🎲', name: 'Party Board' },
@@ -352,7 +352,7 @@
   // ---------- message handling ----------
   // Every message from a phone comes through here, so this is where junk is stopped: ids must look like the game's own
   // ids (no "__proto__" tricks), the type must be a known string, and numbers are forced to sensible finite values.
-  const PID_OK = /^[A-Za-z0-9_-]{1,40}$/, NUM_KEYS = ['n', 'v', 'idx', 'ms', 'red', 'score', 'opt', 'seq'];
+  const PID_OK = /^[A-Za-z0-9_-]{1,40}$/, NUM_KEYS = ['n', 'v', 'pick', 'idx', 'ms', 'red', 'score', 'opt', 'seq'];
   P.handle = function (pid, msg) {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof pid !== 'string' || !PID_OK.test(pid) || (pid in Object.prototype) || typeof msg.t !== 'string') return; // no __proto__ / constructor / toString…
     const clean = {};
@@ -503,17 +503,34 @@
     return true;
   };
 
+  // answers made just before the earn stage ended still count (on a slow school link they arrive a few seconds late)
+  P.inEarnGrace = function () {
+    return this.phase === 'play' && !this.paused && this.isParty() && this.stage === 'board' && !this.event && this.earnEndedAt && this.now() - this.earnEndedAt < 8000;
+  };
   P.onSolved = function (p, msg) {
-    if (!p || p.kicked || !this.canEarn()) return;
-    if (p.pending) return;
+    if (!p || p.kicked || !(this.canEarn() || this.inEarnGrace())) return;
+    const pick = msg.pick === undefined || msg.pick === null ? null : Math.max(0, Math.min(2, msg.pick | 0));
+    if (p.pending && pick === null) return;
+    // rate limit as a token bucket: about one answer per 0.9 s on average, but a few that arrive bundled together after a
+    // slow patch on the network all count
     const now = this.now();
-    if (now - p.lastSolve < 900) return; // rate limit
-    p.lastSolve = now;
+    const tok = Math.min(5, (p.solveTok === undefined ? 3 : p.solveTok) + (now - (p.lastSolve || 0)) / 900);
+    if (tok < 1) return;
+    p.solveTok = tok - 1; p.lastSolve = now;
     p.solved++;
     if (msg.correct) {
       p.correct++; p.streak++; if (p.streak > p.bestStreak) p.bestStreak = p.streak;
-      const outs = [this.rollOutcome(p), this.rollOutcome(p), this.rollOutcome(p)];
+      let outs = [this.rollOutcome(p), this.rollOutcome(p), this.rollOutcome(p)];
       p.offers++;
+      if (pick !== null) {
+        // the phone showed the presents straight away and already picked one: open it now, no round trip needed
+        const keep = p.pending && p.pending.kind === 'raid' ? p.pending : null;
+        if (keep) outs = outs.map(function (k) { return k === 'raid' ? 'medium' : k; });
+        p.pending = { kind: 'present', id: p.offers, outs: outs, base: this.base(p) };
+        this.onPick(p, { idx: pick });
+        if (keep) p.pending = keep;
+        return;
+      }
       p.pending = { kind: 'present', id: p.offers, outs: outs, base: this.base(p) };
     } else {
       p.streak = 0;
@@ -689,7 +706,7 @@
     if (!p || p.kicked || !e || e.phase !== 'live' || !TAP_GAMES[e.type]) return;
     if (e.type === 'bauble' && p.team !== e.holder) return;
     if (e.type === 'build' && (!e.targets[p.team] || e.finished.indexOf(p.team) !== -1)) return;
-    const elapsed = Math.max(0, this.now() - e.liveAt);
+    const elapsed = Math.min(e.liveDur || 1e9, Math.max(0, this.now() - e.liveAt));
     const cap = Math.ceil(16 * (elapsed / 1000 + 1));
     const n = Math.max(0, Math.min(40, msg.n | 0));
     const add = Math.max(0, Math.min(n, cap - p.tapTotal));
@@ -925,7 +942,7 @@
     this.touchAll();
   };
   P.startBoard = function () {
-    this.stage = 'board';
+    this.stage = 'board'; this.earnEndedAt = this.now();
     this.turnOrder = this.teamsWithPlayers(false);
     this.turnIdx = 0;
     this.activeList().forEach(function (p) { if (p.pending && p.pending.kind === 'raid') p.pending.deadline = 0; });
@@ -1365,7 +1382,8 @@
     if (e) {
       if (e.phase === 'intro' && now >= e.phaseEnds) {
         e.phase = 'live'; e.liveAt = now; e.phaseEnds = now + e.liveDur; this.touchAll();
-      } else if (e.phase === 'live' && now >= e.phaseEnds) {
+      } else if (e.phase === 'live' && now >= e.phaseEnds + (EVENT_INFO[e.type].scored || TAP_GAMES[e.type] ? TALLY_MS : 0)) {
+        // a short tally after the clock hits zero: the last scores and taps from phones on a slow link still arrive in time
         this.endEventLive();
       } else if (e.phase === 'result' && now >= e.phaseEnds) {
         this.event = null;
@@ -1563,7 +1581,7 @@
     return out;
   };
 
-  const SAVE_KEYS = ['phase', 'players', 'order', 'teams', 'feed', 'feedId', 'toastId', 'paused', 'pausedAt', 'startedAt', 'endsAt', 'countdownEnds', 'nextEventAt', 'eventCount', 'blizzardUntil', 'results', 'goldenAnnounced', 'banned', 'reactions', 'reactId', 'lockedTyped',
+  const SAVE_KEYS = ['earnEndedAt', 'phase', 'players', 'order', 'teams', 'feed', 'feedId', 'toastId', 'paused', 'pausedAt', 'startedAt', 'endsAt', 'countdownEnds', 'nextEventAt', 'eventCount', 'blizzardUntil', 'results', 'goldenAnnounced', 'banned', 'reactions', 'reactId', 'lockedTyped',
     'stage', 'stageEnds', 'round', 'board', 'turn', 'turnOrder', 'turnIdx', 'teamStats', 'gameBag', 'blizzardNext', 'card', 'cardBag', 'series'];
   P.serialize = function () {
     const d = { v: 2, code: this.code, settings: this.settings, savedAt: this.now() };

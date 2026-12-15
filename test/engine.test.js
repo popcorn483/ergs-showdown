@@ -269,14 +269,16 @@ ok(needEv.every(e => evTypes.has(e)), 'all events seen; missing: ' + needEv.filt
   g.players.a.pending = { kind: 'raid', id: 3, deadline: t + 100, pct: 0.2 }; t += 200; g.tick();
   ok(!g.players.a.pending && g.players.b.stash === 640, 'raid timeout auto-targets');
   // rate limit
-  g.handle('a', { t: 'solved', correct: true }); const p1 = g.players.a.pending;
-  g.players.a.pending = null; g.handle('a', { t: 'solved', correct: true });
-  ok(p1 && !g.players.a.pending, 'rate limited');
+  { let got = 0; for (let i = 0; i < 8; i++) { g.players.a.pending = null; g.handle('a', { t: 'solved', correct: true }); if (g.players.a.pending) got++; }
+    ok(got >= 1 && got <= 5, 'rate limited (burst ' + got + ')'); t += 900; g.players.a.pending = null; g.handle('a', { t: 'solved', correct: true }); ok(g.players.a.pending, 'refills'); g.players.a.pending = null; }
+  // answer + pick in one message opens the present straight away
+  { t += 3000; const before = g.players.a.revealId; g.handle('a', { t: 'solved', correct: true, pick: 2 }); ok(g.players.a.revealId === before + 1 && g.players.a.reveal.idx === 2, 'answer+pick opens a present'); if (g.players.a.pending && g.players.a.pending.kind === 'raid') g.players.a.pending = null; }
   // tap cap
   g.startEvent('snowball'); t += 4100; g.tick(); ok(g.event.phase === 'live', 'event live');
   g.handle('a', { t: 'tap', n: 40 }); g.handle('a', { t: 'tap', n: 40 });
   ok(g.players.a.taps <= 16, 'tap cap ' + g.players.a.taps);
-  t += 10100; g.tick(); ok(g.event.phase === 'result', 'event result');
+  t += 10100; g.tick(); ok(g.event.phase === 'live', 'tally window after the clock');
+  t += 3000; g.tick(); ok(g.event.phase === 'result', 'event result');
   t += 6100; g.tick(); ok(g.event === null, 'event done');
 })();
 

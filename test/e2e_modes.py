@@ -63,7 +63,7 @@ def run(mode):
                 if ev[1] == 'live':
                     for p in ps: play(p)
                     if not shot_live and ev[2] > 2500: shot_live = True; ps[1].screenshot(path=f'{SHOTS}/M_{mode}_live_phone.png')
-                    if ev[2] > 7000: h.evaluate(f'{G}.event.phaseEnds = {G}.now()')
+                    if ev[2] > 7000: h.evaluate(f'{G}.event.phaseEnds = {G}.now() - 3000')   # also skip the 3 s tally
                 if ev[1] == 'result' and f'res{len(games)}' not in seen:
                     seen.add(f'res{len(games)}'); time.sleep(0.5); h.screenshot(path=f'{SHOTS}/M_{mode}_result{len(games)}.png')
                     h.evaluate(f'{G}.event.phaseEnds = {G}.now() + 1200')
