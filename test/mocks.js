@@ -99,6 +99,7 @@
   // __FB_DOWN: nothing connects at all.
   let longPoll = false;
   window.firebase = { apps: [], initializeApp(cfg) { this.apps.push(cfg); return {}; }, database() { return { ref: p => makeRef(p), goOffline() {}, goOnline() { connWatch.forEach(f => f()); } }; } };
+  window.firebase.__mock = true; // the game treats this stand-in as a fast connection
   window.firebase.database.INTERNAL = { forceLongPolling() { longPoll = true; window.__fbLongPoll = true; connWatch.forEach(f => f()); } };
   const connWatch = [];
   window.__fbSetConn = v => (window.__fbConnCbs || []).forEach(cb => cb(snap('.info/connected', v))); // tests: simulate the link dropping/returning

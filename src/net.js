@@ -180,19 +180,90 @@
   };
 
   // ---------------- FIREBASE ----------------
+  // ---------------------------------------------------------------------------------------------------------------
+  // RestDb: the same database through ordinary short HTTPS requests (Firebase's REST API) instead of a held-open
+  // connection. School web filters (C2k) break long-polling and WebSockets but let short requests through, so this is
+  // the dependable fallback. It mimics the small part of the Firebase API the game uses (ref/child/set/update/push/
+  // remove/once/on('value'|'child_added')/off and '.info/connected'), using the same paths and data, so a device on
+  // RestDb plays happily in a game hosted on the normal SDK and vice versa.
+  function RestDb(baseUrl) {
+    const base = String(baseUrl).replace(/\/$/, '');
+    const conn = { up: true, fails: 0, cbs: [] };
+    function setUp(up) { if (up === conn.up) return; conn.up = up; conn.cbs.slice().forEach(function (cb) { try { cb(snapOf('.info/connected', up)); } catch (e) { /* ignore */ } }); }
+    // every write/read is retried with short back-offs (a flaky school link drops requests); writes are idempotent
+    // (push uses an id made here + PUT), so a retry can never count anything twice
+    function req(method, path, body, tries) {
+      tries = tries === undefined ? (method === 'GET' ? 4 : 8) : tries;
+      return req1(method, path, body).catch(function (e) {
+        if (tries <= 1) throw e;
+        return new Promise(function (r) { setTimeout(r, 250 + Math.random() * 400); }).then(function () { return req(method, path, body, tries - 1); });
+      });
+    }
+    let pushLast = 0, pushN = 0;
+    function pushId() { const t = Date.now(); if (t === pushLast) pushN++; else { pushLast = t; pushN = 0; } return t.toString(36).padStart(9, '0') + pushN.toString(36).padStart(3, '0') + Math.random().toString(36).slice(2, 8); }
+    function req1(method, path, body) {
+      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+      const t = setTimeout(function () { if (ctl) ctl.abort(); }, 10000);
+      return fetch(base + '/' + path + '.json', { method: method, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: ctl ? ctl.signal : undefined, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' } })
+        .then(function (r) { clearTimeout(t); if (!r.ok) throw new Error('HTTP ' + r.status); conn.fails = 0; setUp(true); return r.text(); })
+        .then(function (txt) { return txt ? JSON.parse(txt) : null; })
+        .catch(function (e) { clearTimeout(t); if (++conn.fails >= 3) setUp(false); throw e; });
+    }
+    function snapOf(path, v) { return { key: path.split('/').pop(), val: function () { return v; }, exists: function () { return v !== null && v !== undefined; }, ref: makeRef(path) }; }
+    const watchers = [];
+    function makeRef(path) {
+      return {
+        key: path.split('/').pop(),
+        child: function (c) { return makeRef(path + '/' + c); },
+        set: function (v) { return req('PUT', path, v); },
+        update: function (o) { return req('PATCH', path, o); },
+        push: function (v) { const k = pushId(); return req('PUT', path + '/' + k, v).then(function () { return { key: k }; }); },
+        remove: function () { return req('DELETE', path); },
+        once: function () { return req('GET', path).then(function (v) { return snapOf(path, v); }); },
+        on: function (ev, cb) {
+          if (path === '.info/connected') { conn.cbs.push(cb); setTimeout(function () { cb(snapOf(path, conn.up)); }, 0); return cb; }
+          // poll: 'in' (messages to the teacher) quickly, the room's meta slowly, everything else about once a second
+          const every = /\/in$/.test(path) ? 450 : /\/meta$/.test(path) ? 5000 : 900;
+          const w = { path: path, ev: ev, cb: cb, last: undefined, seen: {}, busy: false, stop: false };
+          function poll() {
+            if (w.stop) return;
+            if (w.busy) { w.timer = setTimeout(poll, every); return; }
+            w.busy = true;
+            req('GET', path, undefined, 1).then(function (v) {
+              w.busy = false; if (w.stop) return;
+              if (ev === 'value') { const j = JSON.stringify(v); if (j !== w.last) { w.last = j; cb(snapOf(path, v)); } }
+              else if (ev === 'child_added' && v && typeof v === 'object') Object.keys(v).sort().forEach(function (k) { if (!w.seen[k]) { w.seen[k] = 1; cb(snapOf(path + '/' + k, v[k])); } });
+            }, function () { w.busy = false; }).then(function () { if (!w.stop) w.timer = setTimeout(poll, every); });
+          }
+          watchers.push(w); poll(); return cb;
+        },
+        off: function (ev, cb) {
+          if (path === '.info/connected') { conn.cbs = conn.cbs.filter(function (x) { return cb && x !== cb; }); return; }
+          for (let i = watchers.length - 1; i >= 0; i--) { const w = watchers[i]; if (w.path === path && (!ev || w.ev === ev) && (!cb || w.cb === cb)) { w.stop = true; clearTimeout(w.timer); watchers.splice(i, 1); } }
+        },
+      };
+    }
+    return { rest: true, ref: function (p) { return makeRef(p); }, goOffline: function () {}, goOnline: function () {} };
+  }
+
   const FireNet = {
-    longPoll: function () { try { return Date.now() - (+localStorage.getItem('ergs.longpoll') || 0) < 7 * 86400000; } catch (e) { return false; } },
+    wsList: [],
     ensure: function () {
       if (root.firebase && root.firebase.database) return Promise.resolve();
-      // On a device where the live (WebSocket) connection has hung before, hide WebSocket from Firebase while its code
-      // loads: it then uses long-polling only, which works on C2k. (The compat SDK has no forceLongPolling switch.)
-      const hide = FireNet.longPoll(), W = root.WebSocket, MW = root.MozWebSocket;
+      // Let Firebase try its fast WebSocket fresh (forget any old 'websocket failed' note) and keep track of the sockets it
+      // opens, so connect() can tell a real fast connection from its long-polling fallback (which C2k breaks).
+      try { localStorage.removeItem('firebase:previous_websocket_failure'); } catch (e) { /* ignore */ }
+      const W = root.WebSocket;
       return loadScript(FB_APP).then(function () {
-        if (hide) { try { root.WebSocket = undefined; root.MozWebSocket = undefined; } catch (e) { /* ignore */ } }
+        if (W) {
+          const Tracked = function (url, protocols) { const ws = protocols === undefined ? new W(url) : new W(url, protocols); FireNet.wsList.push(ws); return ws; };
+          Tracked.prototype = W.prototype; Tracked.CONNECTING = 0; Tracked.OPEN = 1; Tracked.CLOSING = 2; Tracked.CLOSED = 3;
+          try { root.WebSocket = Tracked; } catch (e) { /* ignore */ }
+        }
         return loadScript(FB_DB);
-      }).then(function (v) { if (hide) { root.WebSocket = W; root.MozWebSocket = MW; } return v; },
-               function (e) { if (hide) { root.WebSocket = W; root.MozWebSocket = MW; } throw e; });
+      }).then(function (v) { if (W) root.WebSocket = W; return v; }, function (e) { if (W) root.WebSocket = W; throw e; });
     },
+    fastOpen: function () { return !!(root.firebase && root.firebase.__mock) || FireNet.wsList.some(function (ws) { return ws && ws.readyState === 1; }); },
     db: function () {
       const fb = root.firebase;
       if (!fb.apps.length) fb.initializeApp(root.ERGS_FIREBASE_CONFIG);
@@ -201,29 +272,48 @@
     // Connect, and never hang: Firebase tries a live WebSocket first, but C2k's filter sometimes leaves that hanging
     // instead of refusing it. So: give it 5 s, then switch to long-polling (which works on C2k) and remember that on this
     // device for a week; if there's still no connection after 20 s, fail with a clear message instead of waiting forever.
+    restMode: function () { try { const t = Math.max(+localStorage.getItem('ergs.rest') || 0, +localStorage.getItem('ergs.longpoll') || 0); return Date.now() - t < 7 * 86400000; } catch (e) { return false; } }, // the old long-poll note now means 'use short requests'
+    useRest: function () { try { localStorage.setItem('ergs.rest', String(Date.now())); } catch (e) { /* ignore */ } },
+    // Connect, never hang. 1) If this device has needed it before, go straight to RestDb (short requests). 2) Otherwise
+    // try Firebase's fast live connection for 5 s. 3) If that doesn't come up (C2k blocks or holds it), use RestDb —
+    // not Firebase's long-polling fallback, which C2k's filter breaks — and remember that for a week.
     connect: function () {
-      const lp = FireNet.longPoll();
+      const FAIL = 'NET_BLOCKED: couldn\'t reach the game database (Firebase). The school network may be slow or blocking it right now — press the button to try again.';
+      const url = root.ERGS_FIREBASE_CONFIG && root.ERGS_FIREBASE_CONFIG.databaseURL;
+      function rest() {
+        const db = RestDb(url);
+        return db.ref('ergsxmas/probe').once('value').then(function () { return db; }, function () {
+          return new Promise(function (r) { setTimeout(r, 1500); }).then(function () { return db.ref('ergsxmas/probe').once('value'); }).then(function () { return db; }, function () { throw new Error(FAIL); });
+        });
+      }
+      // Short requests are the standard: they get through school filters every time, at the cost of updates arriving about
+      // once a second. Firebase's live connection is only used when the link says ?net=fast.
+      let fast = false; try { fast = /[?&]net=fast\b/.test(root.location.search) || (root.firebase && root.firebase.__mock); } catch (e) { /* ignore */ }
+      if (!fast || FireNet.restMode() || root.ERGS_FORCE_REST) return rest();
       return FireNet.ensure().then(function () {
         const db = FireNet.db();
-        function up(ms) {
-          return new Promise(function (res) {
-            const r = db.ref('.info/connected'); let done = false;
-            const fin = function (ok) { if (done) return; done = true; clearTimeout(t); try { r.off('value', cb); } catch (e) { /* ignore */ } res(ok); };
-            const cb = function (s) { if (s.val()) fin(true); };
-            const t = setTimeout(function () { fin(false); }, ms);
-            r.on('value', cb);
-          });
-        }
-        const FAIL = 'NET_BLOCKED: couldn\'t reach the game database (Firebase) within 20 seconds. The school network may be slow or blocking it right now — press the button to try again.';
-        return up(lp ? 20000 : 5000).then(function (ok) {
-          if (ok) return db;
-          if (lp) throw new Error(FAIL);
-          // Remember for next time on this device, and tell Firebase its WebSocket failed here (its own flag), then
-          // reconnect: it starts with long-polling instead.
-          try { localStorage.setItem('ergs.longpoll', String(Date.now())); localStorage.setItem('firebase:previous_websocket_failure', 'true'); } catch (e) { /* ignore */ }
-          try { db.goOffline(); db.goOnline(); } catch (e) { /* ignore */ }
-          return up(15000).then(function (ok2) { if (ok2) return db; throw new Error(FAIL); });
+        return new Promise(function (res) {
+          const r = db.ref('.info/connected'); let done = false;
+          const fin = function (ok) { if (done) return; done = true; clearTimeout(t); try { r.off('value', cb); } catch (e) { /* ignore */ } res(ok); };
+          const cb = function (sn) { if (sn.val()) fin(true); };
+          const t = setTimeout(function () { fin(false); }, 5000);
+          r.on('value', cb);
+        }).then(function (ok) {
+          if (ok && FireNet.fastOpen()) { FireNet.watch(db); return db; }   // connected over a real WebSocket
+          try { db.goOffline(); } catch (e) { /* ignore */ }
+          FireNet.useRest(); return rest();
         });
+      }, function () { FireNet.useRest(); return rest(); });   // Firebase's own scripts blocked: the REST route needs none
+    },
+    // On the fast connection, if the link is down for 15 s at a stretch (or drops 4 times in 2 minutes), switch this
+    // device to RestDb for good and let the app reconnect.
+    watch: function (db) {
+      let downAt = 0, drops = [], fired = false, timer = 0;
+      function giveUp() { if (fired) return; fired = true; FireNet.useRest(); if (typeof root.__ergsTransportFailed === 'function') root.__ergsTransportFailed(); }
+      db.ref('.info/connected').on('value', function (sn) {
+        const up = !!sn.val(), t = Date.now();
+        if (!up) { if (!downAt) { downAt = t; drops = drops.filter(function (x) { return t - x < 120000; }); drops.push(t); if (drops.length >= 4) giveUp(); timer = setTimeout(giveUp, 15000); } }
+        else { downAt = 0; clearTimeout(timer); }
       });
     },
     host: function (code, h) {
@@ -298,15 +388,17 @@
         const ref = db.ref('ergsxmas/' + code);
         return ref.child('meta').once('value').then(function (s) {
           if (!s.exists()) { h.onStatus('notfound'); return { send: function () {}, close: function () {} }; }
-          db.ref('.info/connected').on('value', function (c) { h.onStatus(c.val() ? 'connected' : 'reconnecting'); });
+          // brief blips are normal on school networks: only say 'reconnecting' after 10 s of real disconnection
+          let rcTimer = 0;
+          db.ref('.info/connected').on('value', function (c) { if (c.val()) { clearTimeout(rcTimer); rcTimer = 0; h.onStatus('connected'); } else if (!rcTimer) rcTimer = setTimeout(function () { rcTimer = 0; h.onStatus('reconnecting'); }, 10000); });
           const outQ = []; let outBusy = false, outAt = 0, outTimer = 0;
           function pumpOut() {
             if (outBusy || !outQ.length) return;
             const wait = 300 - (Date.now() - outAt); if (wait > 0) { if (!outTimer) outTimer = setTimeout(function () { outTimer = 0; pumpOut(); }, wait); return; }
             const b = outQ.splice(0, outQ.length); outBusy = true; outAt = Date.now();
-            let settled = false; const done = function () { if (settled) return; settled = true; clearTimeout(dog); outBusy = false; pumpOut(); };
-            const dog = setTimeout(done, 8000);
-            try { ref.child('in').push({ j: JSON.stringify(b.length === 1 ? { pid: pid, m: b[0] } : { pid: pid, b: b }) }).then(done, done); } catch (e) { done(); }
+            let settled = false; const done = function (ok) { if (settled) return; settled = true; clearTimeout(dog); outBusy = false; if (!ok && b.length < 60) Array.prototype.unshift.apply(outQ, b); pumpOut(); };
+            const dog = setTimeout(function () { done(true); }, 30000);
+            try { ref.child('in').push({ j: JSON.stringify(b.length === 1 ? { pid: pid, m: b[0] } : { pid: pid, b: b }) }).then(function () { done(true); }, function () { done(false); }); } catch (e) { done(false); }
           }
           // a pupil's view = shared 'pub' + their own 'o/<pid>' (only what differs); values are JSON strings per key
           let pubV = null, myV = null; const cache = {};

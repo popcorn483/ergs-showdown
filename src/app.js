@@ -441,9 +441,10 @@
       PL.net = net;
       net.send({ t: 'hello', name: name, char: load('ergsxmas-char', null) });
       PL.ping = setInterval(function () { if (PL && PL.net) PL.net.send({ t: 'ping' }); }, 5000);
-      PL.notFoundTimer = setTimeout(function () { if (PL === me && !PL.view) onStatus('notfound'); }, 15000);
-      // re-say hello until the host answers
-      (function hello(n) { setTimeout(function () { if (PL === me && !PL.view && n < 6) { PL.net.send({ t: 'hello', name: name, char: load('ergsxmas-char', null) }); hello(n + 1); } }, 2000); })(0);
+      // On Firebase the room is known to exist (checked before this point; if it closes the phone is told), so never give
+      // up on a slow link — just keep saying hello until the big screen answers. On a direct link, give up after 15 s.
+      if (Net.mode() !== 'firebase') PL.notFoundTimer = setTimeout(function () { if (PL === me && !PL.view) onStatus('notfound'); }, 15000);
+      (function hello(n) { setTimeout(function () { if (PL === me && !PL.view) { PL.net.send({ t: 'hello', name: name, char: load('ergsxmas-char', null) }); if (Net.mode() === 'firebase' || n < 6) hello(n + 1); } }, n < 4 ? 2000 : 3000); })(0);
     }).catch(function (e) { if (PL === me) { teardownPlayer(); renderHome(String((e && e.message) || 'Could not connect.').replace(/^NET_BLOCKED: (.)/, function (m0, c) { return c.toUpperCase(); })); } });
     PL.timer = setInterval(playerTick, 200);
     try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { if (PL === me) PL.wake = w; }).catch(function () {}); } catch (e) { /* ignore */ }
@@ -2647,6 +2648,12 @@
   }, 1000);
   // ↻ Fix my screen (pupil's settings menu) and 📲 Refresh all phones (teacher): reconnect and redraw now
   function fixMyScreen() { if (!PL) return; HEAL.softAt = nowMs(); const c = PL.code, n = PL.name; joinGame(c, n); healBar('Reconnecting to the game…'); }
+  // Firebase's fast connection kept dropping: the device switches to short requests (RestDb) — the teacher's screen
+  // saves and reloads straight back into the game, a phone simply reconnects.
+  window.__ergsTransportFailed = function () {
+    if (H && H.game) { try { save('ergsxmas-host', { code: H.code, state: H.game.serialize() }); sessionStorage.setItem('ergs.hostLive', '1'); } catch (e) { /* ignore */ } location.reload(); return; }
+    if (PL) fixMyScreen();
+  };
   function recoverScreen() { if (!PL || !PL.view) return; window.__recovers = (window.__recovers || 0) + 1; try { (window.__recoverLog = window.__recoverLog || []).push(PL.mode + ' -> ' + pMode()); } catch (e) { /* ignore */ } PL.mode = ''; try { onView(PL.view); } catch (e) { /* the next update will try again */ } }
   function onScriptError(msg) {
     if (!PL || /ResizeObserver|Script error\.?$/.test(String(msg || ''))) return;
