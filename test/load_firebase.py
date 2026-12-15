@@ -35,7 +35,7 @@ try:
     for p in ps: p.evaluate(BOT)
     # stamp every update with the big screen's clock (same machine, so phones can compare)
     h.evaluate("(() => { const g = window.__ERGS.H.game, c0 = g.common.bind(g); g.common = function () { const c = c0(); c._t = Date.now(); return c; }; })()")
-    start = time.time(); lags = []; worst = []
+    start = time.time(); lags = []; worst = []; barsSeen = []
     while time.time() - start < SECS:
         time.sleep(5)
         q = h.evaluate('window.__fbQueued || 0')
@@ -43,9 +43,13 @@ try:
         for p in ps:
             v = p.evaluate('window.__ERGS.PL.view && window.__ERGS.PL.view._t ? (Date.now() - window.__ERGS.PL.view._t) : null')
             ls.append(v / 1000 if v is not None else (time.time() - start))   # no stamped update yet: behind since the stamp began
+        bars = sum(1 for p in ps if p.evaluate("(() => { const b = document.querySelector('#connbar'); return !!b && !b.classList.contains('hide') && /Waiting|Reconnect/.test(b.innerText); })()"))
+        barsSeen.append(bars)
         lags.append(statistics.mean(ls)); worst.append(max(ls))
         print(f'  t={time.time()-start:4.0f}s  phones behind big screen: average {statistics.mean(ls):5.1f}s, worst {max(ls):5.1f}s  (host writes queued: {q})')
     sent = h.evaluate('window.__fbBytes || 0')
+    rejoins = sum(p.evaluate("window.__ERGS.PL && window.__ERGS.PL.gotFirst !== undefined ? 0 : 0") for p in ps)
+    print(f'phones showing a waiting/reconnecting bar at each check: {barsSeen}')
     print(f'RESULT {DIST}: average lag {statistics.mean(lags):.1f}s, worst {max(worst):.1f}s, host sent {sent/1024/(time.time()-start):.1f} KB/s, errors {len(errors)} {errors[:3]}')
 finally:
     srv.kill()

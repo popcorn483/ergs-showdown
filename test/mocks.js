@@ -80,7 +80,7 @@
       update: obj => { const j = JSON.stringify(obj); window.__fbBytes = (window.__fbBytes || 0) + j.length; return slow(j.length, () => { const o = JSON.parse(j); Object.keys(o).forEach(k => write(path + '/' + k, o[k])); fire(path); }); },
       once: (ev) => window.__FB_DEAF ? new Promise(() => {}) : Promise.resolve(snap(path, read(path))),
       on: (ev, cb) => {
-        if (path === '.info/connected') { const f = () => { if (isUp()) cb(snap(path, true)); }; connWatch.push(f); setTimeout(f, 50); return; }
+        if (path === '.info/connected') { const f = () => { if (isUp()) cb(snap(path, true)); }; connWatch.push(f); (window.__fbConnCbs = window.__fbConnCbs || []).push(cb); setTimeout(f, 50); return; }
         if (ev === 'child_added') {
           const seen = new Set();
           const scan = () => { const names = new Set(); keysUnder(path).forEach(k => { if (k !== K(path)) names.add(k.slice(K(path).length + 1).split('/')[0]); }); [...names].sort().forEach(n => { if (!seen.has(n)) { seen.add(n); const v = read(path + '/' + n); if (v !== null) cb(snap(path + '/' + n, v)); } }); };
@@ -101,6 +101,7 @@
   window.firebase = { apps: [], initializeApp(cfg) { this.apps.push(cfg); return {}; }, database() { return { ref: p => makeRef(p), goOffline() {}, goOnline() { connWatch.forEach(f => f()); } }; } };
   window.firebase.database.INTERNAL = { forceLongPolling() { longPoll = true; window.__fbLongPoll = true; connWatch.forEach(f => f()); } };
   const connWatch = [];
+  window.__fbSetConn = v => (window.__fbConnCbs || []).forEach(cb => cb(snap('.info/connected', v))); // tests: simulate the link dropping/returning
   function isUp() { return !window.__FB_DOWN && (!window.__FB_WS_HANG || longPoll || localStorage.getItem('firebase:previous_websocket_failure') === 'true' || localStorage.getItem('ergs.longpoll')); }
   window.firebase.database.ServerValue = { TIMESTAMP: 0 };
 })();

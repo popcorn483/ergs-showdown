@@ -2012,8 +2012,8 @@
     const down = !!(h.net && h.net.isUp && !h.net.isUp());
     if (down !== !!h.downShown) {
       h.downShown = down; let b = $('#hostconn');
-      if (!b) { b = document.createElement('div'); b.id = 'hostconn'; b.className = 'toast bad floating'; b.setAttribute('role', 'status'); b.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9999'; document.body.appendChild(b); }
-      b.textContent = '📡 Connection lost — reconnecting… pupils’ screens may be behind for a moment.'; b.style.display = down ? '' : 'none';
+      if (!b) { b = document.createElement('div'); b.id = 'hostconn'; b.className = 'hostconn'; b.setAttribute('role', 'status'); document.body.appendChild(b); }
+      b.textContent = '📡 Reconnecting to pupils’ phones…'; b.style.display = down ? '' : 'none';
     }
     g.tick();
     // Whenever the game moves on (event starts/changes/ends, board stage or turn changes, phase changes) EVERY pupil gets a
@@ -2581,8 +2581,12 @@
   function healMark(v) {
     if (!PL) return;
     if (HEAL.code !== PL.code) { HEAL.code = PL.code; HEAL.softAt = 0; HEAL.hb = null; }
-    if (v && v.hb !== undefined) { if (v.hb === HEAL.hb) return; HEAL.hb = v.hb; }
-    HEAL.lastOk = nowMs();
+    // fresh news = the heartbeat moved on, or any update after the first one since (re)joining (that first one can be an
+    // old saved copy). On C2k updates come in bursts, so any real update proves the link works.
+    const fresh = (v && v.hb !== undefined && v.hb !== HEAL.hb) || PL.gotFirst;
+    if (v && v.hb !== undefined) HEAL.hb = v.hb;
+    PL.gotFirst = true;
+    if (fresh) HEAL.lastOk = nowMs();
   }
   function canReload() { let at = 0; try { at = +sessionStorage.getItem('ergs.reloadAt') || 0; } catch (e) { /* ignore */ } return Date.now() - at > 120000; }
   function hardReload(why) {
@@ -2595,15 +2599,17 @@
     if (!PL || PL.status === 'notfound') return;
     if (HEAL.code !== PL.code) { HEAL.code = PL.code; HEAL.lastOk = nowMs(); HEAL.softAt = 0; HEAL.hb = null; }
     const t = nowMs(), quiet = t - HEAL.lastOk;
-    if (quiet < 10000) { if (PL.view && PL.healing) { PL.healing = false; healBar(''); } return; }
+    // patient on purpose: Firebase reconnects by itself, and a needless rejoin redraws the screen (and sits the pupil out
+    // of a team game). Bar after 20 s of real silence, fresh connection after 45 s, reload after 90 s.
+    if (quiet < 20000) { if (PL.view && PL.healing) { PL.healing = false; healBar(''); } return; }
     PL.healing = true;
-    if (quiet > 35000 && hardReload('quiet')) return;
-    if (quiet > 14000 && t - HEAL.softAt > 20000) {
+    if (quiet > 90000 && hardReload('quiet')) return;
+    if (quiet > 45000 && t - HEAL.softAt > 45000) {
       HEAL.softAt = t; const c = PL.code, n = PL.name;
       joinGame(c, n); PL.healing = true;                     // fresh connection, same pupil
       healBar('Reconnecting to the game…'); return;
     }
-    healBar(quiet > 35000 ? 'Waiting for the teacher’s screen… keep this page open' : 'Reconnecting… keep this page open');
+    healBar(quiet > 60000 ? 'Waiting for the teacher’s screen… keep this page open' : 'Waiting for the big screen… keep this page open');
   }, 2000);
   // A phone must never be left in a minigame: if its screen shows a team game the big screen has finished (or a different
   // one) for 3 s it's redrawn from the latest view; if any team-game screen is still up after 90 s it reconnects for a
@@ -2621,7 +2627,7 @@
   // Back from another app, screen unlocked, or Wi-Fi back: check straight away instead of waiting for the watchdog.
   function healNow() {
     if (!PL || PL.status === 'notfound') return;
-    if (nowMs() - HEAL.lastOk > 4000) { HEAL.softAt = nowMs(); const c = PL.code, n = PL.name; joinGame(c, n); PL.healing = true; healBar('Reconnecting to the game…'); }
+    if (nowMs() - HEAL.lastOk > 20000) { HEAL.softAt = nowMs(); const c = PL.code, n = PL.name; joinGame(c, n); PL.healing = true; healBar('Reconnecting to the game…'); }
   }
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') setTimeout(healNow, 600); });
   window.addEventListener('online', function () { setTimeout(healNow, 600); });

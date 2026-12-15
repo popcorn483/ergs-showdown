@@ -60,11 +60,11 @@ try:
     if m == 'lobby': fails.append('wrong screen')
 
     # 6) the phone's page freezes for 7 seconds
-    ps[0].evaluate("(() => { window.__ERGS.PL.__old = true; })()")
+    r0 = ps[0].evaluate("window.__recovers || 0")
     try: ps[0].evaluate("(() => { const t = Date.now(); while (Date.now() - t < 7000) {} })()", )
     except Exception: pass
-    time.sleep(3); fresh = ps[0].evaluate("!window.__ERGS.PL.__old && !!window.__ERGS.PL.view")
-    print(f'6) phone page frozen for 7 s: redrawn and reconnected afterwards: {fresh}')
+    time.sleep(3); fresh = ps[0].evaluate("window.__recovers || 0") > r0 and ps[0].evaluate("!!window.__ERGS.PL.view")
+    print(f'6) phone page frozen for 7 s: screen redrawn afterwards: {fresh}')
     if not fresh: fails.append('freeze')
 
     # 7) pupil presses "Fix my screen"

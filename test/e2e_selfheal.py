@@ -18,10 +18,10 @@ try:
 
     # 1) phone 0 loses its connection for good (until the page reloads)
     pid0 = state(ps[0])['pid']; ps[0].evaluate('window.__FB_DEAF = true'); t0 = time.time(); seen = set()
-    while time.time() - t0 < 70:
+    while time.time() - t0 < 130:
         st = state(ps[0])
         if st and st['bar']: seen.add(st['bar'][:25])
-        if time.time() - t0 > 20 and st and st['hasView'] and not st['bar'] and ps[0].evaluate('!window.__FB_DEAF'): break
+        if time.time() - t0 > 30 and st and st['hasView'] and not st['bar'] and ps[0].evaluate('!window.__FB_DEAF'): break
         time.sleep(1)
     st = state(ps[0]); why = ps[0].evaluate("sessionStorage.getItem('ergs.reloadWhy')")
     print(f'1) lost connection: messages shown {sorted(seen)}; back after {time.time()-t0:.0f}s via {why}; same pupil: {st and st["pid"] == pid0}; screen: {st and st["mode"]}')

@@ -654,3 +654,6 @@ input[type=color] { width: 54px; height: 40px; padding: 2px; border-radius: 10px
 .mtile { aspect-ratio: 1; border-radius: 12px; background: rgba(255,255,255,.07); display: grid; place-items: center; font-family: var(--display); font-weight: 900; font-size: clamp(1.2rem, 7vw, 2rem); color: #142046; transition: transform .1s; }
 .mtile.v2 { background: #eef3ff; } .mtile.v4 { background: #d9e6ff; } .mtile.v8 { background: #ffd28a; } .mtile.v16 { background: #ffb36b; } .mtile.v32 { background: #ff8f6b; color: #fff; }
 .mtile.v64 { background: #ff5a6e; color: #fff; } .mtile.v128 { background: #f5c542; } .mtile.v256 { background: #ffe066; } .mtile.v512 { background: #7dffb0; } .mtile.v1024 { background: #4c8ff0; color: #fff; } .mtile.v2048 { background: #b36bff; color: #fff; box-shadow: 0 0 18px #b36bff; }
+
+/* teacher's connection strip: small, top centre, never covers the board */
+.hostconn { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 95; padding: 7px 16px; border-radius: 999px; font-weight: 800; font-size: 15px; background: rgba(107,12,24,.92); color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.35); pointer-events: none; white-space: nowrap; }

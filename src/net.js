@@ -267,16 +267,19 @@
             busy = true; at = Date.now();
             let settled = false;
             const finish = function (ok) { if (settled) return; settled = true; clearTimeout(dog); busy = false; if (!ok) resync(); pump(); };
-            const dog = setTimeout(function () { finish(false); }, 8000);
+            const dog = setTimeout(function () { finish(false); }, 20000); // C2k long-polling can be slow: only a really stuck write triggers a full resend
             try { ref.update(d).then(function () { finish(true); }, function () { finish(false); }); } catch (e) { finish(false); }
           }
           function resync() { Object.keys(want).forEach(function (node) { fresh[node] = true; }); }
           // after a dropped connection, resend everything once it's back
           let wasUp = true;
-          db.ref('.info/connected').on('value', function (s) { const up = !!s.val(); if (up && !wasUp) { resync(); pump(); } wasUp = up; });
+          // On C2k long-polling the link drops and comes back all the time; Firebase replays anything queued, so a blip
+          // needs no action. Only a real outage (10 s+) counts as "down" for the teacher's banner.
+          let downAt = 0;
+          db.ref('.info/connected').on('value', function (s) { const up = !!s.val(); if (!up && wasUp) downAt = Date.now(); if (up && !wasUp) pump(); wasUp = up; });
           function enc(o) { const r = {}; Object.keys(o).forEach(function (k) { if (o[k] !== undefined && /^[A-Za-z0-9_]+$/.test(k)) r[k] = JSON.stringify(o[k]); }); return r; }
           return {
-            isUp: function () { return wasUp; },
+            isUp: function () { return wasUp || Date.now() - downAt < 10000; },
             publish: function (common) { pubVals = enc(common); if (!want.pub) fresh.pub = true; want.pub = pubVals; pump(); },
             send: function (pid, m) {
               if (!/^[A-Za-z0-9_-]{4,40}$/.test(pid)) return;
