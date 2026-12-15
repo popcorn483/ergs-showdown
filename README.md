@@ -240,8 +240,12 @@ Everyone in a game plays the same sequence, so it's fair, and teams win on their
 
 ## Connections and the C2k network
 
-The game connects everyone through its own **Firebase Realtime Database** (the free *ergs-showdown* project, hosted in Belgium). This works on C2k: the school filter blocks direct device-to-device links (0.peerjs.com), but lets Firebase through, and Firebase switches to ordinary web requests by itself if live connections are blocked.
+The game connects everyone through its own **Firebase Realtime Database** (the free *ergs-showdown* project, hosted in Belgium).
 
+**It uses short, ordinary web requests, the same kind as loading a web page.** The C2k filter breaks the long, held-open connections that most live games use, which is why pupils used to see **Reconnecting** and their answers never reached the big screen. Now every message is a quick request that's retried automatically if it fails, and nothing a pupil sends is lost: answers wait on the phone and go as soon as a request gets through. Phones and the big screen catch up with each other about once a second.
+
+- **Tested on bad links:** with an extra 0.8 seconds' delay and almost a third of all requests failing, every pupil still joined and every answer still scored. On the live site, the whole round trip took under a tenth of a second.
+- To try the faster held-open connection instead (for example, at home on good Wi-Fi), add `?net=fast` to the link. If it struggles, the game drops back to short requests by itself.
 - **Built for a full class on a slow school link.** Everything the class sees in common (clock, teams, board, scores) is sent once for everyone, each pupil only receives what changed for them, and each round of changes goes out as a single write, never more than four a second. In a test with 20 pupils on a deliberately slow link, phones stayed about 1 second behind the big screen (the previous version fell 5–12 seconds behind), and the teacher's machine never built up a queue.
 - The database only accepts game rooms with 6-digit codes. Nothing else can be stored, and there are no accounts or passwords.
 - Rooms are deleted when the teacher ends the game. A room from a tab that was just closed stays as a few kilobytes of data. The free plan allows 1 GB, so this doesn't need clearing.
@@ -273,7 +277,7 @@ A pupil may miss part of a round while this happens, but they'll be back for the
 
 ### If the game room won't open
 
-If **Open the game room** fails, the set-up screen shows a **🔌 Connection check** listing which services this computer can reach. The ones that matter are **Google Firebase scripts (gstatic.com)** and **Your Firebase database**. If either shows ❌, ask your C2k or IT contact to allow them. In the meantime you can host from a laptop or phone on a mobile hotspot and put that screen on the projector.
+If **Open the game room** fails, the set-up screen shows a **🔌 Connection check** listing which services this computer can reach. The one that matters is **Your Firebase database**. If it shows ❌, ask your C2k or IT contact to allow them. In the meantime you can host from a laptop or phone on a mobile hotspot and put that screen on the projector.
 
 ## Testing
 
