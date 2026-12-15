@@ -277,7 +277,7 @@ A pupil may miss part of a round while this happens, but they'll be back for the
 
 ### If the game room won't open
 
-If **Open the game room** fails, the set-up screen shows a **🔌 Connection check** listing which services this computer can reach. The one that matters is **Your Firebase database**. If it shows ❌, ask your C2k or IT contact to allow them. In the meantime you can host from a laptop or phone on a mobile hotspot and put that screen on the projector.
+If **Open the game room** fails, the set-up screen shows a **🔌 Connection check** listing which services this computer can reach. The one that matters is **Your Firebase database**. If it shows ❌, ask your C2k or IT contact to allow it. In the meantime you can host from a laptop or phone on a mobile hotspot and put that screen on the projector.
 
 ## Testing
 
